@@ -14,6 +14,14 @@ A daily physics puzzle for Reddit. A slime mold has grown over rock and is holdi
 - **Score** is the share of the structure's weight you removed, counted when everything has come to rest. If a cut brings it all down, you keep the score you had before that cut. You can also tap **Stop here** to lock in your score while it is still standing.
 - Thicker branches are stronger. Nothing is hidden.
 
+## Tutorial
+
+New players get a short tutorial before their first puzzle. It is labelled **Tutorial · 1 of 3** in the top bar, and **How to play** on the start screen runs it again. It uses one small hand-built web, the same for everyone. Each step marks one branch with a pulsing ring, and only that branch can be broken:
+
+1. **A loose twig.** Breaking it is free. The score goes up once everything has stopped moving.
+2. **The middle prop.** The text explains the glow. After the cut, the prop's load moves onto the two legs, which glow brighter.
+3. **The right leg.** Only a hair-thin strand is left on that side. It creaks, snaps, more snaps follow, and the stone falls. The text explains that the run is over, that you keep the score from before that cut, and that **Stop here** locks in a score.
+
 ## Scenes
 
 The rock the mold grows on changes the puzzle. There are five scenes:
@@ -29,8 +37,9 @@ The rock the mold grows on changes the puzzle. There are five scenes:
 ## Daily
 
 - A new puzzle every day at midnight UTC, the same for everyone.
-- Three levels each day: **Easy, Medium, Hard**. Each has its own leaderboard. All three use that day's scene; harder levels start with the busiest branch closer to breaking.
-- The scene rotates through the five, one per day.
+- Three levels each day: **Easy, Medium, Hard**. Each has its own leaderboard and its own scene, so the three never look alike. Harder levels start with the busiest branch closer to breaking: 30% of its breaking load on Easy, 38% on Medium, 46% on Hard.
+- Each level's scene moves one step a day through mound, bridge, tower, ledge and hanging cradle. Medium is two steps ahead of Easy and Hard four, so every level sees every scene over five days.
+- The start screen names each level's scene. Its picture shows Medium, or whichever level the pointer is on.
 - Each day has its own colour palette.
 - Play as often as you like. Your best score counts.
 - **Par** is what our practice bot managed on that puzzle. It is shown after your run.
@@ -44,7 +53,8 @@ The rock the mold grows on changes the puzzle. There are five scenes:
 
 ## How the structures grow
 
-- **Slime mold (every daily puzzle).** Points are scattered through the scene's open space, clear of the rock and the stone. Neighbouring points are joined into a dense web of tubes that never cross each other or pass through rock. The web is then shaped by the *Tero et al. adaptive-network model* of Physarum: flow runs from where the stone rests to where the web grips rock. Tubes that carry flow thicken, and idle ones wither away. Picking a random entry point each round keeps spare paths alive, so the result has loops. Daily puzzles have about 35–80 branches on Easy, 50–105 on Medium and 55–130 on Hard.
+- **Slime mold (every daily puzzle).** Points are scattered through the scene's open space, clear of the rock and the stone. Neighbouring points are joined into a dense web of tubes that never cross each other or pass through rock. The web is then shaped by the *Tero et al. adaptive-network model* of Physarum: flow runs from where the stone rests to where the web grips rock. Tubes that carry flow thicken, and idle ones wither away. Picking a random entry point each round keeps spare paths alive, so the result has loops.
+- **Idle trim (slime mold).** The grown web is settled under the stone. Every branch carrying less than a set fraction of the busiest branch's load is then removed (the setting `idleCut`: 15% by default, and the dev panel's **Idle trim**), and the web settles again, up to three times. Without it, about two thirds of single cuts barely moved the load on the busiest strand (under 3 points of its breaking load), so many taps felt pointless. With it, about half do, and puzzles have about half as many branches. Branches touching the stone's seat are never removed, because they hold it in place. A trim that leaves a web the stone no longer settles on is undone. Daily puzzles now have 16–53 branches on Easy, 14–64 on Medium and 12–71 on Hard (typically 32, 38 and 39), about half as many as before.
 - **Strangler fig (dev panel only).** Branches grow by *space colonization* (Runions et al., 2007): tips grow toward nearby target points in a crown shape. Tips that touch an unrelated branch fuse with it. A few branches drop prop roots to the ground, as banyans do. Branches on the stone's load path then thicken, following the *axiom of uniform stress*: trees grow thicker where they are stressed. Parts that carry almost none of the stone's load are removed. The tree always grows on flat ground.
 
 ## How the physics works
@@ -69,13 +79,13 @@ The rock the mold grows on changes the puzzle. There are five scenes:
 ```
 node tools/serve.mjs 8765 ..
 ```
-Then open http://localhost:8765/organic/. Add `?admin=1` for the dev panel, `?day=340` to see another day, `?nopractice` to skip the warm-up.
+Then open http://localhost:8765/organic/. Add `?admin=1` for the dev panel, `?day=340` to see another day, `?nopractice` to skip the tutorial.
 
 ## Dev panel (`?admin=1`)
 
 Never shipped: the submission build leaves it out. Puzzles built here are never submitted as a daily score.
 
-- **Day.** Steps between days (◀ ▶ Today). Can force the daily structure (`?kind=tree`) or scene (`?scene=bridge`) on any day.
+- **Day.** Steps between days (◀ ▶ Today). Can force the daily structure (`?kind=tree`) or one scene for all three levels (`?scene=bridge`) on any day.
 - **Puzzle.** Structure, scene, difficulty preset, puzzle number (🎲 picks one), palette. With **Rebuild when a setting changes** ticked, every slider rebuilds the puzzle as soon as you let go.
 - **Tools.** Drag the stone, run the practice bot to get par, replay the bot's cuts, pause.
 - **Settings**, in sections: scene size, growth, strength and material, breaking, advanced. Each has a plain name (Spacing, Elasticity, T strength, …) and an **ⓘ** button that says in plain words what it does to the puzzle, followed by the setting's name in the code.
@@ -85,7 +95,7 @@ Never shipped: the submission build leaves it out. Puzzles built here are never 
 
 ```
 node tools/build.mjs                    # submission build into dist/ (no dev panel)
-node tools/build-daily.mjs 336 395      # precompute the daily table (scene, puzzle and par per level)
+node tools/build-daily.mjs 336 395 --fresh   # precompute the daily table (scene, puzzle and par per level)
 node tests/replay.mjs                   # replaying a run's cuts gives the same score, every scene
 node tests/smoke.mjs                    # every scene and level builds and settles
 node tests/valid.mjs                    # share of puzzles that settle properly

@@ -16,7 +16,7 @@ document.getElementById('play').addEventListener('click', (e) => requestExpanded
   // drawing is best-effort: the Play button works without it
   setTimeout(() => {
     try {
-      const t = d.tiers[0]; const L = makeLevel({ seed: seedFor(d.dayIndex, 'easy', t.sub ?? 0), kind: d.generator, scene: d.scene, tier: 'easy' });
+      const t = d.tiers[0]; const L = makeLevel({ seed: seedFor(d.dayIndex, 'easy', t.sub ?? 0), kind: d.generator, scene: t.scene, tier: 'easy' });
       const cv = document.getElementById('thumb'); const ctx = cv.getContext('2d'); ctx.setTransform(2, 0, 0, 2, 0, 0);
       const v = fitView(L.bounds, 220, 150, { padTop: 6, padBottom: 0, padX: 8, groundBand: (L.viewBand ?? 0.08) * 0.75 });
       drawTerrain(ctx, v, pal, L.terrain || FLOOR); drawStructure(ctx, v, pal, L.world, L.kind, {}); drawBoulder(ctx, v, pal, L.world.boulder, makeBoulderShape(L.seed));

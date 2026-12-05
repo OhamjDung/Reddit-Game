@@ -41,6 +41,20 @@ export function compact(g, keepNode) {
   return { nodes, edges };
 }
 
+// Tidy a graph after edges were removed: drop strands that end in open air (a node with one edge that is
+// neither an anchor nor marked keep), repeatedly, then unused nodes and anything no longer joined to rock.
+export function pruneDeadEnds(g) {
+  for (let pass = 0; pass < 50; pass++) {
+    const deg = g.nodes.map(() => 0); g.edges.forEach((e) => { deg[e.a]++; deg[e.b]++; });
+    const bad = (i) => deg[i] <= 1 && !g.nodes[i].anchor && !g.nodes[i].keep;
+    const before = g.edges.length;
+    g = { nodes: g.nodes, edges: g.edges.filter((e) => !bad(e.a) && !bad(e.b)) };
+    if (g.edges.length === before) break;
+  }
+  const used = new Uint8Array(g.nodes.length); g.edges.forEach((e) => { used[e.a] = used[e.b] = 1; });
+  return keepGrounded(compact(g, (i) => used[i]));
+}
+
 // Split the graph into chains: polylines whose interior nodes have degree 2.
 function chainify(g) {
   const adj = adjacency(g);
@@ -48,10 +62,10 @@ function chainify(g) {
   const used = new Uint8Array(g.edges.length);
   const chains = [];
   const walk = (start, ei) => {
-    const pts = [start]; const ts = [];
+    const pts = [start]; const ts = []; const es = [];
     let cur = start, e = ei;
     for (;;) {
-      used[e] = 1; const E = g.edges[e];
+      used[e] = 1; const E = g.edges[e]; es.push(e);
       const nxt = E.a === cur ? E.b : E.a;
       pts.push(nxt); ts.push(E.t);
       if (isJunction(nxt)) break;
@@ -59,7 +73,7 @@ function chainify(g) {
       if (ne === undefined) break;
       cur = nxt; e = ne;
     }
-    chains.push({ pts, ts });
+    chains.push({ pts, ts, es });
   };
   g.nodes.forEach((_, i) => { if (isJunction(i)) for (const ei of adj[i]) if (!used[ei]) walk(i, ei); });
   // pure loops with no junction
@@ -113,7 +127,7 @@ export function build(g, { segLen = 0.55, smoothIters = 2 } = {}) {
     const ids = [ch.pts[0]];
     for (let k = 1; k < pts.length - 1; k++) { ids.push(particles.length); particles.push({ x: pts[k].x, y: pts[k].y, anchor: false }); }
     ids.push(ch.pts[ch.pts.length - 1]);
-    const branch = { id: branches.length, rods: [], ends: [ids[0], ids[ids.length - 1]] };
+    const branch = { id: branches.length, rods: [], ends: [ids[0], ids[ids.length - 1]], edges: ch.es }; // edges: the graph edges it was made from
     for (let k = 0; k < ids.length - 1; k++) {
       const t = 0.5 * (pts[k].t + pts[k + 1].t);
       branch.rods.push(rods.length);

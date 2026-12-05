@@ -25,6 +25,7 @@ h1 { font: italic 400 clamp(44px, 12vw, 64px)/.95 var(--serif); letter-spacing: 
 .tier:hover { background: rgba(28,27,25,.05); }
 .tier:active { transform: scale(.98); }
 .tier .name { font: 600 15px/1 var(--sans); letter-spacing: .02em; }
+.tier .scene { font: 400 13px/1 var(--sans); letter-spacing: 0; opacity: .7; margin-left: 8px; }
 .tier .best { font: italic 15px/1 var(--serif); color: var(--muted); }
 .tier.played { background: var(--ink); color: var(--bg); }
 .tier.played .best { color: var(--bg); opacity: .8; }
@@ -55,6 +56,10 @@ h1 { font: italic 400 clamp(44px, 12vw, 64px)/.95 var(--serif); letter-spacing: 
 .hint { position: fixed; left: 0; right: 0; bottom: max(28px, env(safe-area-inset-bottom)); text-align: center; font: italic 16px/1.4 var(--serif); color: #4a4741; z-index: 3; transition: opacity .6s; padding: 0 24px; pointer-events: none; }
 .pill { position: fixed; right: 16px; bottom: max(18px, env(safe-area-inset-bottom)); z-index: 3; padding: 10px 16px; border-radius: 999px; border: 1.5px solid var(--ink); background: var(--bg); font: 600 13px/1 var(--sans); transition: opacity .3s, transform .2s; }
 .pill:active { transform: scale(.97); }
+.tut { position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom)); transform: translateX(-50%); width: min(440px, calc(100% - 28px)); z-index: 3; text-align: center; padding: 14px 18px; border-radius: 18px; background: var(--bg); background: color-mix(in srgb, var(--bg) 90%, transparent); transition: opacity .3s; }
+.tut p { margin: 0; font: italic 16px/1.4 var(--serif); color: var(--ink); }
+.tut .btn { margin-top: 12px; padding: 11px 26px; }
+.tut .btn[hidden] { display: none; }
 
 /* result */
 .sheet { position: fixed; inset: 0; z-index: 6; display: grid; place-items: end center; background: rgba(28,27,25,.18); transition: opacity .35s; padding: 12px; }

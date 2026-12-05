@@ -23,9 +23,13 @@ export function generatorForDay() {
   return 'mold';
 }
 
-// The scene rotates day by day: mound, bridge, tower, ledge, hanging cradle.
-export function sceneForDay(dayIndex) {
-  return SCENES[((dayIndex % SCENES.length) + SCENES.length) % SCENES.length];
+// Each level gets its own scene, and each level's scene moves on one step a day through
+// mound, bridge, tower, ledge, hanging cradle. Medium is two steps ahead of Easy and Hard four, so the
+// three levels never share a scene on the same day.
+const SCENE_STEP = { easy: 0, medium: 2, hard: 4 };
+export function sceneFor(dayIndex, tier) {
+  const i = dayIndex + (SCENE_STEP[tier] ?? 0);
+  return SCENES[((i % SCENES.length) + SCENES.length) % SCENES.length];
 }
 
 export function seedFor(dayIndex, tier, sub = 0) {
@@ -38,8 +42,7 @@ export function dailyInfo(date = new Date()) {
     dayIndex,
     iso: isoDay(dayIndex),
     generator: generatorForDay(dayIndex),
-    scene: sceneForDay(dayIndex),
     paletteIndex: dayIndex,
-    tiers: TIERS.map((tier) => ({ tier, seed: seedFor(dayIndex, tier) })),
+    tiers: TIERS.map((tier) => ({ tier, seed: seedFor(dayIndex, tier), scene: sceneFor(dayIndex, tier) })),
   };
 }

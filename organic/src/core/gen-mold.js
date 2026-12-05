@@ -6,12 +6,13 @@
 // The scene (scenes.js) decides the shape: a mound or tower on the ground, a bridge over a chasm,
 // a cantilever off a wall, or a net hanging from a beam.
 import { makeRng } from './rng.js';
-import { segIntersect, keepGrounded, adaptFlow } from './graph.js';
+import { segIntersect, pruneDeadEnds, adaptFlow } from './graph.js';
 import { makeScene, terrainDist, segHitsTerrain, SCENE_FOCUS } from './scenes.js';
 
 export const MOLD_DEFAULTS = {
   scene: 'mound', spacing: 0.66, mu: 0.92, iters: 160, dt: 0.35, prune: 0.006,
   tMin: 0.07, tMax: 0.4, thickCurve: 0.3, sources: 5, boulderR: 1.15, reach: 1.85,
+  idleCut: 0.15, // used by makeLevel (level.js), after the web has settled under the stone
 };
 
 function poisson(rng, inside, x0, x1, y0, y1, r) {
@@ -91,20 +92,8 @@ export function generateMold(seed, params = {}) {
   const D = adaptFlow(nodes, edges, srcIdx, { iters: P.iters, mu: P.mu + (SCENE_FOCUS[S.kind] || 0), dt: P.dt, rng });
   edges.forEach((e, k) => (e.D = D[k]));
   let Dmax = 0; for (const e of edges) Dmax = Math.max(Dmax, e.D);
-  let g = { nodes: nodes.map((q) => ({ x: q.x, y: q.y, anchor: q.anchor, keep: q.src, into: q.into })), edges: edges.filter((e) => e.D > P.prune * Dmax).map((e) => ({ a: e.a, b: e.b, t: P.tMin + (P.tMax - P.tMin) * Math.pow(e.D / Dmax, P.thickCurve) })) };
-  // drop dead ends that are not sources or anchors, repeatedly
-  for (let pass = 0; pass < 50; pass++) {
-    const deg = g.nodes.map(() => 0); g.edges.forEach((e) => { deg[e.a]++; deg[e.b]++; });
-    const bad = (i) => deg[i] <= 1 && !g.nodes[i].anchor && !g.nodes[i].keep;
-    const before = g.edges.length;
-    g = { nodes: g.nodes, edges: g.edges.filter((e) => !bad(e.a) && !bad(e.b)) };
-    if (g.edges.length === before) break;
-  }
-  // remove unused anchors / nodes
-  const used = new Uint8Array(g.nodes.length); g.edges.forEach((e) => { used[e.a] = used[e.b] = 1; });
-  const map = new Int32Array(g.nodes.length).fill(-1); const nn = [];
-  g.nodes.forEach((q, i) => { if (used[i]) { map[i] = nn.length; nn.push(q); } });
-  g = keepGrounded({ nodes: nn, edges: g.edges.map((e) => ({ ...e, a: map[e.a], b: map[e.b] })) });
+  // drop dead ends that are not sources or anchors, then unused nodes and anything not joined to rock
+  const g = pruneDeadEnds({ nodes: nodes.map((q) => ({ x: q.x, y: q.y, anchor: q.anchor, keep: q.src, into: q.into })), edges: edges.filter((e) => e.D > P.prune * Dmax).map((e) => ({ a: e.a, b: e.b, t: P.tMin + (P.tMax - P.tMin) * Math.pow(e.D / Dmax, P.thickCurve) })) });
   return {
     graph: g, boulder: { x: seat.x, y: seat.y + R * 1.2, r: R, seatY: seat.y },
     scene: { kind: S.kind, terrain: S.terrain, view: S.view, viewBand: S.viewBand },

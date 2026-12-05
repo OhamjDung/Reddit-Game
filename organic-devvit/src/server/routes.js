@@ -2,7 +2,7 @@
 // and locally against an in-memory Redis (tools/local.mjs).
 import { Hono } from 'hono';
 import * as S from './store.js';
-import { SCENE_BLURB } from '../../../organic/src/core/scenes.js';
+import { SCENE_LABEL } from '../../../organic/src/core/scenes.js';
 
 export function makeApp({ context, redis, reddit }) {
   const app = new Hono();
@@ -41,7 +41,7 @@ export function makeApp({ context, redis, reddit }) {
     const existing = await redis.get(S.postKey(d.dayIndex));
     if (existing) return existing;
     const date = new Date(Date.UTC(2026, 0, 1) + d.dayIndex * 86400000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-    const post = await reddit.submitCustomPost({ subredditName: context.subredditName, title: `Stonecradle · ${date} · ${d.generator === 'tree' ? 'a strangler fig' : SCENE_BLURB[d.scene] || 'a slime mold'}`, entry: 'default' });
+    const post = await reddit.submitCustomPost({ subredditName: context.subredditName, title: `Stonecradle · ${date} · ${d.generator === 'tree' ? 'a strangler fig' : d.tiers.map((t) => SCENE_LABEL[t.scene]).join(', ')}`, entry: 'default' });
     await redis.set(S.postKey(d.dayIndex), post.id);
     return post.id;
   }

@@ -86,10 +86,23 @@ export function drawBoulder(ctx, v, pal, B, shape, alpha = 1) {
 
 // Rods: shade pass then lit pass, round caps make joints seamless.
 export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
-  const { hoverBranch = -1, time = 0, showDebris = true } = opts;
+  const { hoverBranch = -1, markBranch = -1, time = 0, showDebris = true } = opts;
   const parts = world.parts, rods = world.rods;
   const creakSteps = world.creakSteps();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // the tutorial's "break this one": a soft halo under the branch that swells and fades
+  const mb = markBranch >= 0 ? world.branches[markBranch] : null;
+  if (mb && !mb.removed) {
+    const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+    ctx.strokeStyle = pal.ink;
+    for (const ri of mb.rods) {
+      const r = rods[ri]; if (!r.alive || r.debris) continue;
+      const [x1, y1] = toScreen(v, parts[r.a].x, parts[r.a].y), [x2, y2] = toScreen(v, parts[r.b].x, parts[r.b].y);
+      ctx.globalAlpha = 0.1 + 0.16 * pulse; ctx.lineWidth = Math.max(1.5, r.t * v.s) + 12 + 10 * pulse;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  }
   // a branch (the thing you tap) shows one glow: its strain and weight share at its most loaded point
   const branchU = new Float64Array(world.branches.length), branchS = new Float64Array(world.branches.length);
   for (const r of rods) {
@@ -158,6 +171,17 @@ export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
     ctx.lineTo(cx + dx / l * it.w * 0.15 + nx * it.w * 0.1, cy + dy / l * it.w * 0.15 + ny * it.w * 0.1);
     ctx.lineTo(cx - nx * it.w * 0.15 * it.creak * 2, cy - ny * it.w * 0.15 * it.creak * 2);
     ctx.stroke();
+  }
+  // on top of everything, a pulsing ring round the middle of the marked branch, so it shows even on a bright glow
+  if (mb && !mb.removed) {
+    const r = rods[mb.rods[Math.floor(mb.rods.length / 2)]];
+    if (r && r.alive && !r.debris) {
+      const pulse = 0.5 + 0.5 * Math.sin(time * 4.5);
+      const [x1, y1] = toScreen(v, parts[r.a].x, parts[r.a].y), [x2, y2] = toScreen(v, parts[r.b].x, parts[r.b].y);
+      ctx.strokeStyle = pal.ink; ctx.lineWidth = 2; ctx.globalAlpha = 0.55 + 0.35 * pulse;
+      ctx.beginPath(); ctx.arc((x1 + x2) / 2, (y1 + y2) / 2, Math.max(1.5, r.t * v.s) / 2 + 12 + 5 * pulse, 0, Math.PI * 2); ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
   }
   if (hoverBranch >= 0) {
     const br = world.branches[hoverBranch];

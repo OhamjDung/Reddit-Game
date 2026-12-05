@@ -7,12 +7,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { makeLevel } from '../src/core/level.js';
-import { seedFor, isoDay, generatorForDay, sceneForDay, TIERS } from '../src/core/daily.js';
+import { seedFor, isoDay, generatorForDay, sceneFor, TIERS } from '../src/core/daily.js';
 import { runBot } from '../src/core/bot.js';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/(\w:)/, '$1')), '..');
 const partsDir = path.join(root, 'tools/daily-parts');
 const BANDS = { easy: [0.4, 0.85], medium: [0.25, 0.7], hard: [0.12, 0.55] };
-const SUBS = 8;
+const SUBS = 12;
 
 function merge() {
   const out = {};
@@ -32,9 +32,10 @@ const partFile = path.join(partsDir, `${from}-${to}.json`);
 fs.mkdirSync(partsDir, { recursive: true });
 const part = !process.argv.includes('--fresh') && fs.existsSync(partFile) ? JSON.parse(fs.readFileSync(partFile, 'utf8')) : {};
 for (let d = from; d <= to; d++) {
-  const iso = isoDay(d), kind = generatorForDay(d), scene = sceneForDay(d); part[iso] ||= {};
+  const iso = isoDay(d), kind = generatorForDay(d); part[iso] ||= {};
   for (const tier of TIERS) {
-    if (part[iso][tier]) continue;
+    const scene = sceneFor(d, tier);
+    if (part[iso][tier]?.scene === scene) continue;
     const t0 = Date.now(); let best = null;
     for (let sub = 0; sub < SUBS; sub++) {
       const L = makeLevel({ seed: seedFor(d, tier, sub), kind, scene, tier });

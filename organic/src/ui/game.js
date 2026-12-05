@@ -10,6 +10,8 @@ export class Game {
     this.cv = canvas; this.ctx = canvas.getContext('2d'); this.hooks = hooks;
     this.fx = new FX(); this.level = null; this.run = null; this.active = false; this.paused = false;
     this.hover = -1; this.press = null; this.T = 0; this.acc = 0; this.last = 0; this.ended = false;
+    // guide (tutorial only): { only: branch id } marks that branch and ignores taps on any other; { only: -1 } blocks all taps
+    this.guide = null;
     this.admin = { dragBoulder: false, dragging: false };
     this.layout = { padTop: 96, padBottom: 34 };
     addEventListener('resize', () => this.resize());
@@ -22,7 +24,7 @@ export class Game {
     requestAnimationFrame((t) => this.frame(t));
   }
   load(level, palette, { practice = false } = {}) {
-    this.level = level; this.pal = palette; this.practice = practice;
+    this.level = level; this.pal = palette; this.practice = practice; this.guide = null;
     this.shape = makeBoulderShape(level.seed || 7);
     this.run = new Run(level); this.fx = new FX(); this.ended = false; this.hover = -1; this.press = null;
     this.snapshotUrl = null; this.resize(); this.active = true;
@@ -37,12 +39,17 @@ export class Game {
   }
   pos(e) { const r = this.cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
   canCut() { return this.active && this.run && !this.run.failed && !this.ended; }
+  // the branch under the pointer, if the guide allows it
+  pickAt(x, y, e) {
+    const b = pickBranch(this.level.world, this.view, x, y, e.pointerType === 'touch' ? 26 : 18);
+    return this.guide && b !== this.guide.only ? -1 : b;
+  }
   onMove(e) {
     if (!this.level) return;
     const [x, y] = this.pos(e);
     if (this.admin.dragging) { const [wx, wy] = toWorld(this.view, x, y); const B = this.level.world.boulder; B.x = wx; B.y = wy; B.px = wx; B.py = wy; B.vx = B.vy = 0; return; }
     if (!this.canCut()) { this.hover = -1; return; }
-    const b = pickBranch(this.level.world, this.view, x, y, e.pointerType === 'touch' ? 26 : 18);
+    const b = this.pickAt(x, y, e);
     if (this.press) { this.press.over = b === this.press.branch; } else this.hover = b;
     this.cv.style.cursor = b >= 0 ? 'pointer' : 'default';
   }
@@ -54,7 +61,8 @@ export class Game {
       if (Math.hypot(wx - B.x, wy - B.y) < B.r * 1.3) { this.admin.dragging = true; B.held = true; this.cv.setPointerCapture(e.pointerId); return; }
     }
     if (!this.canCut()) return;
-    const b = pickBranch(this.level.world, this.view, x, y, e.pointerType === 'touch' ? 26 : 18);
+    const b = this.pickAt(x, y, e);
+    if (b < 0 && this.guide) this.hooks.onGuideMiss?.();
     if (b >= 0) { this.press = { branch: b, over: true }; this.hover = b; this.cv.setPointerCapture(e.pointerId); }
   }
   onUp() {
@@ -99,7 +107,7 @@ export class Game {
     ctx.translate(this.fx.shake.x, this.fx.shake.y);
     drawTerrain(ctx, v, pal, this.level.terrain || FLOOR);
     const hb = this.press ? (this.press.over ? this.press.branch : -1) : this.hover;
-    drawStructure(ctx, v, pal, w, this.level.kind === 'mold' ? 'mold' : 'tree', { hoverBranch: this.canCut() ? hb : -1, time: this.T });
+    drawStructure(ctx, v, pal, w, this.level.kind === 'mold' ? 'mold' : 'tree', { hoverBranch: this.canCut() ? hb : -1, markBranch: this.guide && this.canCut() ? this.guide.only : -1, time: this.T });
     drawBoulder(ctx, v, pal, w.boulder, this.shape);
     this.fx.draw(ctx);
     ctx.restore();

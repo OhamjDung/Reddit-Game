@@ -7,7 +7,7 @@ This folder turns the HTML game in `../organic/` into a Devvit Web app. It reuse
 | File | What it does |
 |---|---|
 | `devvit.json` | App config: the feed view (`splash.html`) and the expanded game (`game.html`); Redis on; Reddit API as the user (for comments); a moderator menu item "Post today's Stonecradle"; a post on install; and a daily post at 00:01 UTC. |
-| `src/server/store.js` | Scores, leaderboards, streaks, bests, flair and the warm-up flag, stored in Redis. **The server re-runs each submitted cut list with the game's own physics**, so the score that counts is the server's, not the number the client claims. Only today's and yesterday's puzzles accept runs. |
+| `src/server/store.js` | Scores, leaderboards, streaks, bests, flair and the "has seen the tutorial" flag, stored in Redis. **The server re-runs each submitted cut list with the game's own physics**, so the score that counts is the server's, not the number the client claims. Only today's and yesterday's puzzles accept runs. |
 | `src/server/routes.js` | The HTTP routes (Hono): `/api/daily`, `/api/run`, `/api/leaderboard/:day/:tier`, `/api/streak`, `/api/bests/:day`, `/api/flair` (also sets the user's subreddit flair), `/api/comment` (posts the result as the user), `/api/practiced`, plus the menu, install and cron endpoints. |
 | `src/server/index.js` | Runs the routes behind Devvit's server. |
 | `src/client/devvit-api.js` | Replaces the game's localStorage backend with calls to the routes above. Same method names, so the game code is unchanged. |

@@ -43,6 +43,7 @@ const MOLD_KNOBS = {
   sources: ['Seat points', 'How many points under the stone its weight enters the web through. More spreads the stone across more strands at the top.', 1, 12, 1],
   tMin: ['Thinnest strand', 'Thickness of the least-used strands that survive the trim.', 0.03, 0.2, 0.005],
   tMax: ['Thickest strand', 'Thickness of the busiest strand.', 0.15, 0.7, 0.01],
+  idleCut: ['Idle trim', 'After the stone has settled, branches carrying less than this fraction of the busiest branch’s load are removed and the web settles again (up to 3 times). Without it, a large part of the web carries almost nothing, so many taps change nothing. Higher leaves fewer, busier branches, so more taps matter but the puzzle is harder. Branches touching the stone’s seat are never removed. 0 turns it off.', 0, 0.4, 0.01],
   thickCurve: ['Thickness contrast', 'How strongly the flow a strand carried turns into thickness. Low: most strands come out nearly as thick as the trunk. At 1, thickness is in direct proportion to flow, so side strands come out very thin.', 0.05, 1, 0.01],
 };
 const TREE_KNOBS = {
@@ -69,7 +70,7 @@ const TREE_KNOBS = {
   minFlow: ['Drop idle limbs below', 'Limbs carrying less than this fraction of the busiest limb’s load are removed.', 0, 0.2, 0.005],
 };
 const STRENGTH_KNOBS = {
-  tStrength: ['T strength', 'Tensile strength, as a safety margin. Each puzzle sets the material’s strength so its busiest strand starts at 1 ÷ this of the load that would snap it: at 2, the busiest strand starts at half its breaking load. Lower means things snap sooner, so the puzzle is harder. (Stored as startUtil = 1 ÷ T strength.)', 1.1, 3, 0.01],
+  tStrength: ['T strength', 'Tensile strength, as a safety margin. Each puzzle sets the material’s strength so its busiest strand starts at 1 ÷ this of the load that would snap it: at 2, the busiest strand starts at half its breaking load. Lower means things snap sooner, so the puzzle is harder. (Stored as startUtil = 1 ÷ T strength.)', 1.1, 4, 0.01],
   E: ['Elasticity', 'How hard the strands resist being stretched or squashed (Young’s modulus, E), in millions. Higher is stiffer: the web gives less and the stone sits higher. It does not change when things break; T strength does.', 0.5, 20, 0.1, 1e6],
   bendE: ['Bend stiffness', 'How hard strands resist bending, in millions. It scales with thickness cubed, so thick trunks are far stiffer than thin strands. Lower is bendier: the web flexes and passes load to its neighbours before anything snaps.', 0.2, 10, 0.1, 1e6],
   boulderMassRatio: ['Stone weight', 'How heavy the stone is compared with the whole web. 1 = as heavy as the web.', 0.2, 4, 0.05],
@@ -140,7 +141,7 @@ export function mountAdmin({ game, state, startPlay, applyPalette }) {
   const url = new URL(location.href);
   const preset = (tier) => ({ tree: { ...TREE_DEFAULTS, ...TIER_PARAMS[tier].tree }, mold: { ...MOLD_DEFAULTS, ...TIER_PARAMS[tier].mold }, tStrength: 1 / TIER_PARAMS[tier].startUtil });
   const cfg = {
-    kind: url.searchParams.get('kind') || state.daily.generator, scene: url.searchParams.get('scene') || state.daily.scene, tier: 'medium', seed: 1,
+    kind: url.searchParams.get('kind') || state.daily.generator, scene: url.searchParams.get('scene') || state.daily.tiers.find((t) => t.tier === 'medium').scene, tier: 'medium', seed: 1,
     palette: state.daily.paletteIndex % PALETTES.length, auto: true,
     ...preset('medium'), size: Object.fromEntries(SCENES.map((s) => [s, { ...SCENE_SIZES[s] }])),
     phys: { ...PHYS_DEFAULTS }, rules: { ...RULES },
@@ -166,7 +167,7 @@ export function mountAdmin({ game, state, startPlay, applyPalette }) {
   btn(drow, '▶', () => goDay(curDay + 1));
   btn(drow, 'Today', () => goDay(todayDay));
   sel(dsec, 'Structure', [['', 'as scheduled (slime mold)'], ['tree', 'fusing tree'], ['mold', 'slime mold']], () => url.searchParams.get('kind') || '', (v) => goDay(curDay, { kind: v || null }));
-  sel(dsec, 'Scene', [['', `as scheduled (${SCENE_LABEL[state.daily.scene]})`], ...SCENES.map((s) => [s, SCENE_LABEL[s]])], () => url.searchParams.get('scene') || '', (v) => goDay(curDay, { scene: v || null }));
+  sel(dsec, 'Scene', [['', `as scheduled (${state.daily.tiers.map((t) => SCENE_LABEL[t.scene]).join(', ')})`], ...SCENES.map((s) => [s, SCENE_LABEL[s]])], () => url.searchParams.get('scene') || '', (v) => goDay(curDay, { scene: v || null }));
   dsec.appendChild(el('div', 'note', 'These reload the page and play the daily puzzles that way. The table’s par is ignored when you override them.'));
 
   // Puzzle
