@@ -72,15 +72,16 @@ export function mountAdmin(S) {
       `grid          ${b.cols}×${b.rows}`, ms != null ? `gen time      ${(ms / 1000).toFixed(1)} s` : `gen time      precomputed`,
       b.attempt != null ? `attempt       ${b.attempt}` : '', `planted       ${formula(toks)} = ${b.target}`].filter(Boolean).join('\n');
   };
-  S.onBoard = (b) => { out.textContent = describe(b, b.ms); };
+  let busy = false;
+  S.onBoard = (b) => { if (!busy) out.textContent = describe(b, b.ms); }; // don't overwrite a running generate's progress
   if (S.board) S.onBoard(S.board);
 
   async function gen() {
-    genB.disabled = true; out.textContent = `Generating ${cfg.preset} (${cfg.params.cols}×${cfg.params.rows}, ${cfg.params.targetDigits}-digit target)…\nHard takes 5–50 s; past Hard can take minutes.`;
+    busy = true; genB.disabled = true; out.textContent = `Generating ${cfg.preset} (${cfg.params.cols}×${cfg.params.rows}, ${cfg.params.targetDigits}-digit target)…\nHard takes 5–50 s; past Hard can take minutes.`;
     const t0 = performance.now(); const tick = setInterval(() => { out.textContent = out.textContent.replace(/\n⏱.*$/, '') + `\n⏱ ${((performance.now() - t0) / 1000).toFixed(0)} s`; }, 1000);
-    try { const b = await genBoard(hashStr(String(cfg.seed)), cfg.params); clearInterval(tick); if (!b || !b.tiles) { out.textContent = describe(null); return; } playBoard(b, 'custom'); }
+    try { const b = await genBoard(hashStr(String(cfg.seed)), cfg.params); clearInterval(tick); if (!b || !b.tiles) { out.textContent = describe(null); return; } busy = false; playBoard(b, 'custom'); }
     catch (e) { clearInterval(tick); out.textContent = 'Generator error: ' + e.message; }
-    finally { genB.disabled = false; }
+    finally { busy = false; genB.disabled = false; }
   }
   function reveal() {
     if (!S.board?.solution) return;
