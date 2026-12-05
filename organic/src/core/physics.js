@@ -225,8 +225,11 @@ export class World {
     const np = { x: q.x, y: q.y, px: q.px, py: q.py, vx: q.vx, vy: q.vy, m: half, w: 1 / half, anchor: false, debris: false };
     const ni = this.parts.length; this.parts.push(np);
     q.m -= half; if (!q.anchor) q.w = q.m > 1e-9 ? 1 / q.m : 0;
-    if (r.a === j) r.a = ni; else r.b = ni;
+    if (r.a === j) { r.a = ni; r.brokenA = true; } else { r.b = ni; r.brokenB = true; }
     r.creak = 0;
+    // a wound on what stays behind, unless the joint has nothing left on it
+    const ang = Math.atan2(this.parts[r.a === ni ? r.b : r.a].y - q.y, this.parts[r.a === ni ? r.b : r.a].x - q.x);
+    (this.scars ||= []).push({ j, ang, t: r.t });
     for (const c of this.angles) if (c.alive && c.j === j && (c.ra === ri || c.rb === ri)) c.alive = false;
     // a joint that lost a constraint between two remaining rods: rebuild that joint's constraints
     this.rebuildJoint(j);

@@ -2,6 +2,7 @@
 import { Run } from '../core/rules.js';
 import { fitView, drawGround, drawBoulder, drawStructure, pickBranch, makeBoulderShape, toWorld } from '../render/draw.js';
 import { FX } from '../render/fx.js';
+import { sfx } from './sfx.js';
 
 export class Game {
   constructor(canvas, hooks = {}) {
@@ -78,10 +79,11 @@ export class Game {
       if (n === 4) this.acc = 0;
     }
     for (const ev of w.events) {
-      if (ev.type === 'cut' || ev.type === 'snap') { this.fx.burst(this.view, ev, this.level.kind === 'mold' ? 'mold' : 'tree', this.pal); this.hooks.onBreak?.(ev); }
-      if (ev.type === 'bank') { this.hooks.onBank?.(ev.score); this.captureSoon = true; }
-      if (ev.type === 'fail') { this.hooks.onFail?.(ev.why); this.fx.kick(14); setTimeout(() => this.finish('fail'), 1900); }
-      if (ev.type === 'creak') this.hooks.onCreak?.(ev);
+      if (ev.type === 'cut' || ev.type === 'snap') { this.fx.burst(this.view, ev, this.level.kind === 'mold' ? 'mold' : 'tree', this.pal); sfx(ev.type, ev); this.hooks.onBreak?.(ev); }
+      if (ev.type === 'bank') { sfx('bank', ev); this.hooks.onBank?.(ev.score); this.captureSoon = true; }
+      if (ev.type === 'fail') { sfx('fail', ev); this.hooks.onFail?.(ev.why); this.fx.kick(14); setTimeout(() => this.finish('fail'), 1900); }
+      if (ev.type === 'creak') { sfx('creak', ev); this.hooks.onCreak?.(ev); }
+      if (ev.type === 'debris') sfx('debris', ev);
     }
     w.events = [];
     if (this.run && this.active) this.hooks.onScore?.(this.run.failed ? this.run.safe : this.run.live, this.run.safe, this.run.failed ? true : this.run.settled);

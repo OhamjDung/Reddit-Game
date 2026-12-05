@@ -79,11 +79,20 @@ export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
     for (const it of items) {
       if (it.r.debris || it.u < 0.08) continue;
       const g = Math.min(1.3, it.u) + it.pulse * 0.25 * (it.u > 0.85 ? 1 : 0);
-      ctx.strokeStyle = rgba(pal.halo, 0.10 + 0.32 * g);
-      ctx.lineWidth = it.w + v.s * (0.06 + 0.34 * g);
+      ctx.strokeStyle = rgba(pal.halo, 0.05 + 0.22 * g * g);
+      ctx.lineWidth = it.w + v.s * (0.04 + 0.42 * g);
       ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
-      ctx.strokeStyle = rgba(pal.halo, 0.12 + 0.3 * g);
-      ctx.lineWidth = it.w + v.s * (0.03 + 0.14 * g);
+      ctx.strokeStyle = rgba(pal.halo, 0.06 + 0.5 * g * g);
+      ctx.lineWidth = it.w + v.s * (0.02 + 0.16 * g);
+      ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
+    }
+  }
+  if (kind !== 'mold') {
+    for (const it of items) {
+      if (it.r.debris || it.u < 0.6) continue;
+      const k = Math.min(1, (it.u - 0.6) / 0.4) + it.pulse * 0.3 * (it.u > 0.85 ? 1 : 0);
+      ctx.strokeStyle = rgba(it.u > 0.85 ? pal.red : pal.amber, 0.12 + 0.22 * k);
+      ctx.lineWidth = it.w + v.s * (0.08 + 0.22 * k);
       ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
     }
   }
@@ -102,6 +111,7 @@ export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
     ctx.beginPath(); ctx.moveTo(it.x1 - off, it.y1 - off); ctx.lineTo(it.x2 - off, it.y2 - off); ctx.stroke();
   }
   ctx.globalAlpha = 1;
+  drawWounds(ctx, v, pal, world, items, kind);
   // creak cracks: small dark ticks across the stressed end
   for (const it of items) {
     if (!it.creak) continue;
@@ -147,4 +157,36 @@ export function pickBranch(world, v, sx, sy, tol = 22) {
     if (d < bd) { bd = d; best = r.branch; }
   }
   return best;
+}
+
+const INNER = '#f1e2c4';
+function drawWounds(ctx, v, pal, world, items, kind) {
+  for (const it of items) {
+    const r = it.r; if (!r.brokenA && !r.brokenB) continue;
+    ctx.globalAlpha = it.alpha;
+    for (const end of [0, 1]) {
+      if (end === 0 ? !r.brokenA : !r.brokenB) continue;
+      const ex = end ? it.x2 : it.x1, ey = end ? it.y2 : it.y1, ox = end ? it.x1 : it.x2, oy = end ? it.y1 : it.y2;
+      const dx = ex - ox, dy = ey - oy, l = Math.hypot(dx, dy) || 1, ux = dx / l, uy = dy / l, nx = -uy, ny = ux, hw = it.w * 0.5;
+      if (kind === 'mold') { ctx.fillStyle = tint(pal.strand, 0.35); ctx.beginPath(); ctx.arc(ex, ey, hw * 1.05, 0, Math.PI * 2); ctx.fill(); continue; }
+      // jagged torn tip: pale inner wood showing through
+      ctx.fillStyle = mix(INNER, pal.bark, 0.15);
+      ctx.beginPath();
+      ctx.moveTo(ex - ux * hw * 0.9 + nx * hw, ey - uy * hw * 0.9 + ny * hw);
+      ctx.lineTo(ex + ux * hw * 0.6 + nx * hw * 0.55, ey + uy * hw * 0.6 + ny * hw * 0.55);
+      ctx.lineTo(ex - ux * hw * 0.1 + nx * hw * 0.15, ey - uy * hw * 0.1 + ny * hw * 0.15);
+      ctx.lineTo(ex + ux * hw * 0.9 - nx * hw * 0.25, ey + uy * hw * 0.9 - ny * hw * 0.25);
+      ctx.lineTo(ex + ux * hw * 0.2 - nx * hw * 0.7, ey + uy * hw * 0.2 - ny * hw * 0.7);
+      ctx.lineTo(ex - ux * hw * 0.9 - nx * hw, ey - uy * hw * 0.9 - ny * hw);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.globalAlpha = 1;
+  if (!world.scars) return;
+  for (const s of world.scars) {
+    const q = world.parts[s.j]; if (q.debris) continue;
+    const [x, y] = toScreen(v, q.x, q.y); const rr = Math.max(1.5, s.t * v.s * 0.42);
+    ctx.fillStyle = kind === 'mold' ? tint(pal.strand, 0.35) : mix(INNER, pal.bark, 0.25);
+    ctx.beginPath(); ctx.ellipse(x + Math.cos(s.ang) * rr * 0.5, y - Math.sin(s.ang) * rr * 0.5, rr, rr * 0.7, -s.ang, 0, Math.PI * 2); ctx.fill();
+  }
 }
