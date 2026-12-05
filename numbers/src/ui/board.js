@@ -1,4 +1,5 @@
 // Board view: tiles, drag-a-path input (8 directions, slide back to undo), path drawing, committed lines.
+// Pressing the last tile of a committed line picks that line back up, so a long line can be drawn in several drags.
 import { isOp, evaluate, canAppend, canCommit, MIN_LINE } from '../core/evaluate.js';
 
 export const LINE_COLORS = ['#2f6f5e', '#b5523b', '#3b5c7a', '#8a5a2b', '#6a4f8a', '#a8455a', '#4d6a2f', '#2f6680'];
@@ -49,7 +50,11 @@ export class BoardView {
   down(e) {
     if (!this.enabled) return;
     const [x, y] = this.local(e); const i = this.hit(x, y, 0.62); if (i < 0) return;
-    if (this.used[i] >= 0) { this.refuse(i, 'used'); return; }
+    if (this.used[i] >= 0) {
+      const k = this.used[i], line = this.lines[k];
+      if (line.cells[line.cells.length - 1] === i) { this.reopen(k, e); return; }
+      this.refuse(i, 'used'); return;
+    }
     if (isOp(this.board.tiles[i])) { this.refuse(i, 'opStart'); return; }
     this.el.setPointerCapture(e.pointerId);
     this.dragging = true; this.path = [i]; this.lastPt = [e.clientX, e.clientY]; this.changed();
@@ -69,14 +74,25 @@ export class BoardView {
     }
     this.hooks.onPointer?.(this.lastPt, this.path.length > 0);
   }
+  // Pick committed line k back up for more drawing. It keeps its place in the order (the order spells the target).
+  reopen(k, e) {
+    const line = this.lines[k];
+    this.lines.splice(k, 1); this.reopened = { line, k }; this.recolor();
+    this.el.setPointerCapture(e.pointerId);
+    this.dragging = true; this.path = line.cells.slice(); this.lastPt = [e.clientX, e.clientY];
+    this.hooks.onReopen?.(); this.changed();
+  }
+  // Put a picked-up line back as it was (the new drag did not make a line).
+  restoreReopened() { if (!this.reopened) return; this.lines.splice(this.reopened.k, 0, this.reopened.line); this.reopened = null; this.recolor(); this.hooks.onReopen?.(); }
+  recolor() { this.used.fill(-1); this.lines.forEach((l, j) => { l.color = LINE_COLORS[(j + this.colorOffset) % LINE_COLORS.length]; l.cells.forEach((c) => (this.used[c] = j)); }); }
   up() {
     if (!this.dragging) return; this.dragging = false;
     const toks = this.tokens();
     if (canCommit(toks)) {
       const value = evaluate(toks).value;
-      const color = LINE_COLORS[(this.lines.length + this.colorOffset) % LINE_COLORS.length];
-      const line = { cells: this.path.slice(), tokens: toks, value, color };
-      this.lines.push(line); line.cells.forEach((c) => (this.used[c] = this.lines.length - 1));
+      const line = { cells: this.path.slice(), tokens: toks, value, color: '' };
+      const at = this.reopened ? this.reopened.k : this.lines.length; this.reopened = null;
+      this.lines.splice(at, 0, line); this.recolor();
       this.path = []; this.render(); this.hooks.onCommit?.(line);
     } else {
       const r = evaluate(toks);
@@ -84,18 +100,13 @@ export class BoardView {
       else if (r.endsOnDigit && r.value < 0) this.hooks.onRefuse?.('negative');
       else if (toks.length > 1) this.hooks.onRefuse?.('endsOnOp');
       this.path.forEach((c) => this.shake(c));
-      this.path = []; this.render(); this.hooks.onPath?.([], null);
+      this.path = []; this.restoreReopened(); this.render(); this.hooks.onPath?.([], null);
     }
     this.hooks.onPointer?.(null, false);
   }
-  cancel() { this.dragging = false; this.path = []; this.render(); this.hooks.onPath?.([], null); this.hooks.onPointer?.(null, false); }
-  removeLine(k) {
-    this.lines.splice(k, 1);
-    this.used.fill(-1);
-    this.lines.forEach((l, j) => { l.color = LINE_COLORS[(j + this.colorOffset) % LINE_COLORS.length]; l.cells.forEach((c) => (this.used[c] = j)); });
-    this.render();
-  }
-  clear() { this.lines = []; this.used.fill(-1); this.path = []; this.render(); }
+  cancel() { this.dragging = false; this.path = []; this.restoreReopened(); this.render(); this.hooks.onPath?.([], null); this.hooks.onPointer?.(null, false); }
+  removeLine(k) { this.lines.splice(k, 1); this.recolor(); this.render(); }
+  clear() { this.lines = []; this.used.fill(-1); this.path = []; this.reopened = null; this.render(); }
   refuse(i, why) { this.shake(i); this.hooks.onRefuse?.(why); }
   shake(i) { const t = this.tileEls[i]; t.classList.remove('shake'); void t.offsetWidth; t.classList.add('shake'); setTimeout(() => t.classList.remove('shake'), 340); }
   changed() { this.render(); const toks = this.tokens(); this.hooks.onPath?.(toks, toks.length ? evaluate(toks) : null); }

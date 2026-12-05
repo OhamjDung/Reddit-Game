@@ -6,4 +6,6 @@ export function dayIndexFor(date) { return Math.round((Date.UTC(date.getUTCFullY
 export function dateForDay(i) { return new Date(EPOCH + i * 86400000); }
 export function isoDay(i) { return dateForDay(i).toISOString().slice(0, 10); }
 export function seedFor(dayIndex, tier) { return hashStr(`primeline|${isoDay(dayIndex)}|${tier}`); }
-export function dailyInfo(date = new Date()) { const dayIndex = dayIndexFor(date); return { dayIndex, iso: isoDay(dayIndex), paletteIndex: dayIndex, tiers: TIERS.map((tier) => ({ tier, seed: seedFor(dayIndex, tier) })) }; }
+// Primeline Complete has one board a day, kept apart from the three tiers (it is not on the Reddit app yet).
+export const COMPLETE_TIER = 'complete';
+export function dailyInfo(date = new Date()) { const dayIndex = dayIndexFor(date); return { dayIndex, iso: isoDay(dayIndex), paletteIndex: dayIndex, tiers: TIERS.map((tier) => ({ tier, seed: seedFor(dayIndex, tier) })), complete: { tier: COMPLETE_TIER, seed: seedFor(dayIndex, COMPLETE_TIER) } }; }

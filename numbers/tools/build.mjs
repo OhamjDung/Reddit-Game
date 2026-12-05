@@ -12,7 +12,7 @@ const copy = (rel) => {
   if (skip.has(rel)) return;
   fs.mkdirSync(path.dirname(dst), { recursive: true }); fs.copyFileSync(src, dst);
 };
-copy('index.html'); copy('src');
+copy('index.html'); copy('complete.html'); copy('src');
 // drop the admin hook line from app.js
 const app = path.join(out, 'src/ui/app.js');
 fs.writeFileSync(app, fs.readFileSync(app, 'utf8').split('\n').filter((l) => !l.includes("import('./admin.js')")).join('\n'));

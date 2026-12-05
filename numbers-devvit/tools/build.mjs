@@ -12,6 +12,7 @@ const client = path.join(here, 'dist/client'), server = path.join(here, 'dist/se
 fs.rmSync(path.join(here, 'dist'), { recursive: true, force: true });
 execFileSync(process.execPath, [path.join(here, '../numbers/tools/build.mjs'), client], { stdio: 'inherit' });
 fs.renameSync(path.join(client, 'index.html'), path.join(client, 'game.html'));
+fs.rmSync(path.join(client, 'complete.html')); // Primeline Complete is not on the Reddit app yet
 fs.copyFileSync(path.join(here, 'src/client/devvit-api.js'), path.join(client, 'src/backend/api.js'));
 fs.rmSync(path.join(client, 'src/backend/fake.js'));
 fs.rmSync(path.join(client, 'src/core/daily-table.js'));

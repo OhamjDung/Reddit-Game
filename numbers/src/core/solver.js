@@ -17,40 +17,130 @@ export function neighbours(cols, rows) {
   return nb;
 }
 
+// Tiles as numbers for the hot loops: code 0 = digit (its value in dig), 1..4 = + − × ÷.
+// Neighbour lists flattened into one typed array, 8 slots per tile.
+const OPC = { '+': 1, '−': 2, '×': 3, '÷': 4 };
+export function compile(board) {
+  const { cols, rows, tiles } = board; const n = tiles.length;
+  const code = new Int8Array(n), dig = new Int8Array(n);
+  for (let i = 0; i < n; i++) { code[i] = OPC[tiles[i]] || 0; dig[i] = code[i] ? 0 : +tiles[i]; }
+  const nb = neighbours(cols, rows); const nbF = new Int16Array(n * 8), nbN = new Int8Array(n);
+  nb.forEach((l, i) => { nbN[i] = l.length; l.forEach((j, k) => (nbF[i * 8 + k] = j)); });
+  return { n, code, dig, nbF, nbN };
+}
+// Same arithmetic as evaluate.js apply(), with op 0 meaning "no operator yet".
+export const ap = (acc, op, x) => (op === 0 ? x : op === 1 ? acc + x : op === 2 ? acc - x : op === 3 ? acc * x : Math.floor(acc / x));
+
+// byLen[k] = one-line solutions that are k tiles long; shortest = length of the shortest one (Infinity if none).
 export function solve(board, target, { maxLen = 9, maxJoin = 3, limitSolutions = Infinity, budget = 5e7, collect = 5 } = {}) {
-  const { cols, rows, tiles } = board;
-  const nb = neighbours(cols, rows);
-  const used = new Uint8Array(tiles.length);
+  const { n, code, dig, nbF, nbN } = compile(board);
+  const used = new Uint8Array(n);
   const path = new Int32Array(maxLen);
-  let paths = 0, solutions = 0, nodes = 0, aborted = false;
+  const byLen = new Array(maxLen + 1).fill(0);
+  let paths = 0, solutions = 0, nodes = 0, aborted = false, shortest = Infinity;
   const found = [];
-  // state: acc (value before current group), op (pending operator), num (current digit group value), nd (digits in group)
+  // state: acc (value before current group), op (pending operator code), num (current digit group value), nd (digits in group)
   function dfs(i, depth, acc, op, num, nd) {
-    if (aborted) return;
     if (++nodes > budget) { aborted = true; return; }
-    const t = tiles[i];
+    const c = code[i];
     let nAcc = acc, nOp = op, nNum = num, nNd = nd;
-    if (isOp(t)) { nAcc = apply(acc, op, num); nOp = t; nNum = 0; nNd = 0; }
-    else { nNum = num * 10 + (+t); nNd = nd + 1; }
+    if (c) { nAcc = ap(acc, op, num); nOp = c; nNum = 0; nNd = 0; }
+    else { nNum = num * 10 + dig[i]; nNd = nd + 1; }
     path[depth] = i;
     if (nNd > 0 && depth + 1 >= MIN_LINE) {
       paths++;
-      const v = apply(nAcc, nOp, nNum);
-      if (v === target) { solutions++; if (found.length < collect) found.push(Array.from(path.slice(0, depth + 1))); if (solutions >= limitSolutions) { aborted = true; return; } }
+      if (ap(nAcc, nOp, nNum) === target) {
+        solutions++; byLen[depth + 1]++; if (depth + 1 < shortest) shortest = depth + 1;
+        if (found.length < collect) found.push(Array.from(path.subarray(0, depth + 1)));
+        if (solutions >= limitSolutions) { aborted = true; return; }
+      }
     }
     if (depth + 1 >= maxLen) return;
     used[i] = 1;
-    for (const j of nb[i]) {
+    const base = i * 8, m = nbN[i];
+    for (let k = 0; k < m; k++) {
+      const j = nbF[base + k];
       if (used[j]) continue;
-      const tj = tiles[j];
-      if (isOp(tj) && isOp(t)) continue;
-      if (!isOp(tj) && nNd >= maxJoin) continue;
+      if (code[j]) { if (c) continue; } else if (nNd >= maxJoin) continue;
       dfs(j, depth + 1, nAcc, nOp, nNum, nNd);
+      if (aborted) break;
     }
     used[i] = 0;
   }
-  for (let i = 0; i < tiles.length; i++) if (!isOp(tiles[i])) dfs(i, 0, null, null, 0, 0);
-  return { paths, solutions, found, nodes, aborted };
+  for (let i = 0; i < n && !aborted; i++) if (!code[i]) dfs(i, 0, 0, 0, 0, 0);
+  return { paths, solutions, found, nodes, aborted, byLen, shortest };
+}
+
+// One pass over every legal line up to maxLen tiles. For each value v in [lo, hi):
+//   short[v - lo] = how many lines shorter than maxLen make v
+//   full[v - lo]  = how many lines of exactly maxLen tiles make v
+// Both counts stop at 255. Used to pick a target that no shorter line can make.
+export function valueCensus(board, { maxLen, maxJoin = 3, lo, hi, budget = 4e9 }) {
+  const { n, code, dig, nbF, nbN } = compile(board);
+  const used = new Uint8Array(n);
+  const short = new Uint8Array(hi - lo), full = new Uint8Array(hi - lo);
+  let nodes = 0, aborted = false, paths = 0;
+  function dfs(i, depth, acc, op, num, nd) {
+    if (++nodes > budget) { aborted = true; return; }
+    const c = code[i];
+    let nAcc = acc, nOp = op, nNum = num, nNd = nd;
+    if (c) { nAcc = ap(acc, op, num); nOp = c; nNum = 0; nNd = 0; }
+    else { nNum = num * 10 + dig[i]; nNd = nd + 1; }
+    if (nNd > 0 && depth + 1 >= MIN_LINE) {
+      paths++;
+      const v = ap(nAcc, nOp, nNum);
+      if (v >= lo && v < hi) { const k = v - lo; if (depth + 1 < maxLen) { if (short[k] < 255) short[k]++; } else if (full[k] < 255) full[k]++; }
+    }
+    if (depth + 1 >= maxLen) return;
+    used[i] = 1;
+    const base = i * 8, m = nbN[i];
+    for (let k = 0; k < m; k++) {
+      const j = nbF[base + k];
+      if (used[j]) continue;
+      if (code[j]) { if (c) continue; } else if (nNd >= maxJoin) continue;
+      dfs(j, depth + 1, nAcc, nOp, nNum, nNd);
+      if (aborted) break;
+    }
+    used[i] = 0;
+  }
+  for (let i = 0; i < n && !aborted; i++) if (!code[i]) dfs(i, 0, 0, 0, 0, 0);
+  return { short, full, nodes, paths, aborted };
+}
+
+// Lines of exactly len tiles whose value passes accept(v) and whose shape passes shape(path).
+// A straight run longer than maxStraight tiles is cut off during the search. Starts are tried in `starts` order and
+// each tile's neighbours in the order given by `nbOrder` (shuffled by the caller, so answers are not biased to one corner).
+// Returns up to `want` lines as { path, value }.
+export function findLines(board, { len, maxJoin = 3, accept, shape = () => true, maxStraight = 99, starts, nbOrder, want = 1, budget = 1e9 }) {
+  const { cols } = board;
+  const { n, code, dig } = compile(board);
+  const used = new Uint8Array(n); const path = new Int32Array(len);
+  const out = []; let nodes = 0, stop = false;
+  const dirOf = (a, b) => (b % cols - a % cols) * 3 + (((b / cols) | 0) - ((a / cols) | 0));
+  function dfs(i, depth, acc, op, num, nd, run) {
+    if (++nodes > budget) { stop = true; return; }
+    const c = code[i];
+    let nAcc = acc, nOp = op, nNum = num, nNd = nd;
+    if (c) { nAcc = ap(acc, op, num); nOp = c; nNum = 0; nNd = 0; }
+    else { nNum = num * 10 + dig[i]; nNd = nd + 1; }
+    path[depth] = i;
+    if (depth + 1 === len) {
+      if (nNd > 0) { const v = ap(nAcc, nOp, nNum); if (accept(v)) { const p = Array.from(path); if (shape(p)) { out.push({ path: p, value: v }); if (out.length >= want) stop = true; } } }
+      return;
+    }
+    used[i] = 1;
+    for (const j of nbOrder[i]) {
+      if (used[j]) continue;
+      if (code[j]) { if (c) continue; } else if (nNd >= maxJoin) continue;
+      const r = depth >= 1 && dirOf(path[depth - 1], i) === dirOf(i, j) ? run + 1 : 2;
+      if (r > maxStraight) continue;
+      dfs(j, depth + 1, nAcc, nOp, nNum, nNd, r);
+      if (stop) break;
+    }
+    used[i] = 0;
+  }
+  for (const s of starts) { if (stop) break; if (!code[s]) dfs(s, 0, 0, 0, 0, 0, 1); }
+  return { lines: out, nodes, exhausted: !stop };
 }
 
 // Fewest-lines route that uses 2 or more lines (each MIN_LINE..maxLen tiles, no tile shared) whose values,
@@ -84,4 +174,34 @@ export function multiLineRoute(board, target, { maxLen = 6, maxLines = 4, maxJoi
   }
   for (let k = 2; k <= maxLines; k++) { used.fill(0); lines.length = 0; if (route(0, k)) return { lines: lines.map((l) => l.slice()), nodes }; if (nodes > budget) break; }
   return null;
+}
+
+// Calls onLine(value, length, path) for every legal line of MIN_LINE..maxLen tiles. `path` is reused between calls:
+// copy it to keep it. Digit groups are capped at maxJoin digits (15 = effectively uncapped: longer is not a safe integer).
+export function forEachLine(board, { maxLen, maxJoin = 15, budget = 2e10 }, onLine) {
+  const { n, code, dig, nbF, nbN } = compile(board);
+  const used = new Uint8Array(n); const path = new Int32Array(maxLen);
+  let nodes = 0, aborted = false;
+  function dfs(i, depth, acc, op, num, nd) {
+    if (++nodes > budget) { aborted = true; return; }
+    const c = code[i];
+    let nAcc = acc, nOp = op, nNum = num, nNd = nd;
+    if (c) { nAcc = ap(acc, op, num); nOp = c; nNum = 0; nNd = 0; }
+    else { nNum = num * 10 + dig[i]; nNd = nd + 1; }
+    path[depth] = i;
+    if (nNd > 0 && depth + 1 >= MIN_LINE) onLine(ap(nAcc, nOp, nNum), depth + 1, path);
+    if (depth + 1 >= maxLen) return;
+    used[i] = 1;
+    const base = i * 8, m = nbN[i];
+    for (let k = 0; k < m; k++) {
+      const j = nbF[base + k];
+      if (used[j]) continue;
+      if (code[j]) { if (c) continue; } else if (nNd >= maxJoin) continue;
+      dfs(j, depth + 1, nAcc, nOp, nNum, nNd);
+      if (aborted) break;
+    }
+    used[i] = 0;
+  }
+  for (let i = 0; i < n && !aborted; i++) if (!code[i]) dfs(i, 0, 0, 0, 0, 0);
+  return { nodes, aborted };
 }

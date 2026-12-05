@@ -9,9 +9,9 @@ export const FLAIRS = [[0, 'Counter'], [3, 'Reckoner'], [8, 'Calculator'], [15, 
 export class FakeBackend {
   constructor() { try { this.s = JSON.parse(localStorage.getItem(KEY)) || {}; } catch { this.s = {}; } }
   save() { try { localStorage.setItem(KEY, JSON.stringify(this.s)); } catch {} }
-  async getDaily(date = new Date()) { const d = dailyInfo(date); const row = DAILY_TABLE[d.iso] || {}; d.tiers = d.tiers.map((t) => ({ ...t, board: row[t.tier] || null })); return d; }
+  async getDaily(date = new Date()) { const d = dailyInfo(date); const row = DAILY_TABLE[d.iso] || {}; d.tiers = d.tiers.map((t) => ({ ...t, board: row[t.tier] || null })); d.complete = { ...d.complete, board: row.complete || null }; return d; }
   key(d, t) { return `${d}|${t}`; }
-  async getBests(day) { const r = this.s.runs || {}; return Object.fromEntries(['easy', 'medium', 'hard'].map((t) => [t, r[this.key(day, t)]?.best ?? null])); }
+  async getBests(day) { const r = this.s.runs || {}; return Object.fromEntries(['easy', 'medium', 'hard', 'complete'].map((t) => [t, r[this.key(day, t)]?.best ?? null])); }
   async submitRun(day, tier, run) {
     // run = { lines:[[cell,...],...] } ; the real server re-evaluates the lines against the board
     this.s.runs = this.s.runs || {}; const k = this.key(day, tier); const cur = this.s.runs[k] || { best: null, tries: 0 };

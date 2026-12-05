@@ -1,148 +1,216 @@
-// Board generator. Plants a hidden one-line solution, fills the rest, then uses the solver to make sure
-// the target has few one-line solutions (fewer = harder) and that a route of 2+ lines (each at least 3 tiles) exists,
-// so finishing in more lines is always possible and the line count means something.
+// Board generator. Fills a board with operators spread out (no walls you cannot cross) and held near fixed shares,
+// then picks the hidden one-line answer: a winding line covering at least a third of the tiles whose value no
+// shorter line can make, and that only a few lines of the same length make. One search pass over every line up to the
+// answer's length finds which values qualify; a second search finds a winding line that makes one of them.
+// A route of 2+ lines (each at least 3 tiles) must also exist, so finishing in more lines is always possible.
+// Primeline Complete is the same thing with the answer length set to every tile on the board.
 import { makeRng } from './rng.js';
-import { OPS, evaluate, isPrime } from './evaluate.js';
-import { neighbours, solve, multiLineRoute } from './solver.js';
+import { OPS, evaluate, isPrime, isOp } from './evaluate.js';
+import { neighbours, valueCensus, findLines, multiLineRoute, forEachLine } from './solver.js';
 
 export const NUM_DEFAULTS = {
-  cols: 6, rows: 6, solLen: 7, targetDigits: 3, opFrac: 0.36,
-  wPlus: 3, wMinus: 2, wTimes: 3, wDiv: 1,
+  cols: 6, rows: 6,
+  lenFrac: 1 / 3,      // the answer covers at least this share of the tiles
+  solLen: 0,           // answer length in tiles; 0 = from lenFrac
+  targetDigits: 6, opFrac: 0.44,
+  // share of each operator among all operators (held there while filling the board)
+  mixPlus: 0.18, mixMinus: 0.17, mixTimes: 0.37, mixDiv: 0.28,
   primeTile: 2.5,      // weight of digits 2,3,5,7 relative to others
   primeTarget: 3,      // score bonus for a prime target
   primePieces: 1,      // score bonus per prime piece when the target is split into 2-digit pieces
-  joinProb: 0.2,       // chance the planted solution joins two digits into one number
-  maxSolutions: 3,     // reject boards with more one-line solutions than this
-  needNegative: 0,     // 1 = planted solution must dip below zero
-  needFloor: 0,        // 1 = planted solution must use a rounding-down division
-  tries: 30,
-  repairRounds: 40,
-  repairBatch: 6,
-  repairFlip: 0.3,     // chance a repaired tile switches between digit and operator
+  maxSolutions: 3,     // most one-line answers allowed; none may be shorter than the answer
+  // shape of the answer
+  maxStraight: 3,      // longest straight run, in tiles
+  minTurnFrac: 0.45,   // share of steps that must change direction
+  minSpan: 0.6,        // the answer must reach across this share of the columns and of the rows
+  // no walls of operators
+  maxOpGroup: 3,       // biggest group of operators touching side by side
+  max2x2Ops: 2,        // most operators in any 2×2 square
+  minDigitNb: 2,       // every operator touches at least this many digits (so a line can pass through it)
+  needNegative: 0,     // 1 = the answer must dip below zero on the way
+  needFloor: 0,        // 1 = the answer must use a rounding-down division
+  tries: 12,           // boards to fill before giving up
+  candidates: 24,      // answer lines to compare per board (the best-scoring one is kept)
+  budget: 4e9,         // solver node budget per search
 };
 export const NUM_TIERS = {
-  easy:   { cols: 5, rows: 5, solLen: 5, targetDigits: 2, wDiv: 0, wMinus: 1, maxSolutions: 8, primeTarget: 1 },
-  medium: { cols: 6, rows: 6, solLen: 7, targetDigits: 3, wDiv: 0.6, maxSolutions: 3 },
-  hard:   { cols: 6, rows: 7, solLen: 9, targetDigits: 4, wDiv: 1.2, maxSolutions: 3, primeTarget: 4 },
+  easy:   { cols: 5, rows: 5, targetDigits: 4, maxSolutions: 4, primeTarget: 1 },
+  medium: { cols: 6, rows: 6, targetDigits: 5, maxSolutions: 3 },
+  hard:   { cols: 6, rows: 7, targetDigits: 6, maxSolutions: 3, primeTarget: 4 },
 };
+// Primeline Complete: a 4×5 board whose only one-line answer uses every tile. Every line of every length is checked,
+// with no cap on how many digits join into one number. (5×5 holds 1–4 billion lines, minutes per board; 4×5 holds a few million.)
+export const COMPLETE = { cols: 4, rows: 5, opFrac: 0.44, minDigits: 4, maxDigits: 8, primeTarget: 1, tries: 40 };
+export const answerLength = (P) => P.solLen || Math.ceil(P.cols * P.rows * P.lenFrac);
 
 const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9'];
 function pickW(rng, items, w) { let s = 0; for (const x of w) s += x; let r = rng() * s; for (let i = 0; i < items.length; i++) { r -= w[i]; if (r <= 0) return items[i]; } return items[items.length - 1]; }
+const mixOf = (P) => [P.mixPlus, P.mixMinus, P.mixTimes, P.mixDiv];
+function shuffle(rng, a) { for (let k = a.length - 1; k > 0; k--) { const r = rng.int(0, k); [a[k], a[r]] = [a[r], a[k]]; } return a; }
 
-function randomWalk(rng, cols, rows, len) {
-  const nb = neighbours(cols, rows);
-  for (let attempt = 0; attempt < 200; attempt++) {
-    const path = [rng.int(0, cols * rows - 1)]; const used = new Set(path);
-    const step = () => {
-      if (path.length === len) return true;
-      const opts = nb[path[path.length - 1]].filter((j) => !used.has(j));
-      for (let k = opts.length - 1; k > 0; k--) { const r = rng.int(0, k); [opts[k], opts[r]] = [opts[r], opts[k]]; }
-      for (const j of opts) { path.push(j); used.add(j); if (step()) return true; path.pop(); used.delete(j); }
-      return false;
-    };
-    if (step()) return path;
-  }
-  return null;
+// Picks the operator furthest below its share of the operators already on the board (near-ties by chance).
+export function pickOp(rng, tiles, mix) {
+  const cnt = [0, 0, 0, 0]; let tot = 0;
+  for (const t of tiles) { const k = OPS.indexOf(t); if (k >= 0) { cnt[k]++; tot++; } }
+  const w = mix.map((m, k) => Math.max(0.03, m * (tot + 1) - cnt[k]));
+  return pickW(rng, OPS, w);
 }
 
-function slotTypes(rng, len, joinProb) {
-  for (let a = 0; a < 100; a++) {
-    const t = ['D']; let group = 1;
-    while (t.length < len) {
-      if (t[t.length - 1] === 'O') { t.push('D'); group = 1; }
-      else if (group < 2 && rng() < joinProb) { t.push('D'); group++; }
-      else { t.push('O'); group = 0; }
-    }
-    if (t[t.length - 1] === 'D') return t;
+// How far a layout is from the no-walls rules (0 = all met). Counts the excess in every 2×2 square, in every group
+// of operators touching side by side, and the missing digit neighbours of every operator.
+export function wallScore(tiles, cols, rows, P, nb = neighbours(cols, rows)) {
+  const o = tiles.map(isOp); let s = 0;
+  for (let y = 0; y + 1 < rows; y++) for (let x = 0; x + 1 < cols; x++) {
+    const i = y * cols + x; const k = o[i] + o[i + 1] + o[i + cols] + o[i + cols + 1];
+    if (k > P.max2x2Ops) s += k - P.max2x2Ops;
   }
-  return null;
+  const seen = new Uint8Array(tiles.length);
+  for (let i = 0; i < tiles.length; i++) {
+    if (!o[i] || seen[i]) continue;
+    let size = 0; const st = [i]; seen[i] = 1;
+    while (st.length) {
+      const c = st.pop(); size++; const x = c % cols;
+      for (const j of [c - cols, c + cols, x > 0 ? c - 1 : -1, x < cols - 1 ? c + 1 : -1]) if (j >= 0 && j < tiles.length && o[j] && !seen[j]) { seen[j] = 1; st.push(j); }
+    }
+    if (size > P.maxOpGroup) s += size - P.maxOpGroup;
+  }
+  for (let i = 0; i < tiles.length; i++) if (o[i]) { let d = 0; for (const j of nb[i]) if (!o[j]) d++; if (d < P.minDigitNb) s += P.minDigitNb - d; }
+  return s;
+}
+// Moves operators off walls by swapping them with digits (so the count of each tile kind stays the same).
+// Returns the score left over (0 = no walls).
+export function declump(tiles, cols, rows, P, rng, nb = neighbours(cols, rows)) {
+  let s0 = wallScore(tiles, cols, rows, P, nb);
+  for (let it = 0; it < 300 && s0 > 0; it++) {
+    let best = null, bestS = s0;
+    const ops = [], digs = [];
+    tiles.forEach((t, i) => (isOp(t) ? ops : digs).push(i));
+    for (const a of ops) for (const b of digs) {
+      [tiles[a], tiles[b]] = [tiles[b], tiles[a]];
+      const s = wallScore(tiles, cols, rows, P, nb) + rng() * 0.01;
+      [tiles[a], tiles[b]] = [tiles[b], tiles[a]];
+      if (s < bestS) { bestS = s; best = [a, b]; }
+    }
+    if (!best) break;
+    const [a, b] = best; [tiles[a], tiles[b]] = [tiles[b], tiles[a]]; s0 = Math.floor(bestS);
+  }
+  return s0;
+}
+
+// Does a line's arithmetic go below zero on the way, and does it use a division that rounds down?
+function dipsAndFloors(toks) {
+  let acc = null, op = null, num = '', dipped = false, floored = false;
+  const step = () => { const n = +num; if (op === '÷' && acc % n !== 0) floored = true; acc = acc === null ? n : op === '+' ? acc + n : op === '−' ? acc - n : op === '×' ? acc * n : Math.floor(acc / n); if (acc < 0) dipped = true; };
+  for (const t of toks) { if (isOp(t)) { step(); op = t; num = ''; } else num += t; }
+  step();
+  return { dipped, floored };
+}
+
+// Shape test for the answer: turns often enough and reaches across most of the board.
+function shapeOk(path, cols, P) {
+  const xs = path.map((c) => c % cols), ys = path.map((c) => (c / cols) | 0);
+  const rows = P.rows;
+  if (Math.max(...xs) - Math.min(...xs) + 1 < Math.ceil(cols * P.minSpan)) return false;
+  if (Math.max(...ys) - Math.min(...ys) + 1 < Math.ceil(rows * P.minSpan)) return false;
+  let turns = 0; const dir = (a, b) => (b % cols - a % cols) * 3 + (((b / cols) | 0) - ((a / cols) | 0));
+  for (let k = 2; k < path.length; k++) if (dir(path[k - 2], path[k - 1]) !== dir(path[k - 1], path[k])) turns++;
+  return turns >= Math.ceil((path.length - 2) * P.minTurnFrac);
 }
 
 export function generateBoard(seed, params = {}) {
   const P = { ...NUM_DEFAULTS, ...params };
   const rng = makeRng(seed);
-  const { cols, rows } = P;
-  const opW = [P.wPlus, P.wMinus, P.wTimes, P.wDiv];
+  const { cols, rows } = P; const n = cols * rows; const nb = neighbours(cols, rows);
+  const L = answerLength(P);
+  const mix = mixOf(P);
   const digW = DIGITS.map((d) => ('2357'.includes(d) ? P.primeTile : 1));
   const lo = Math.pow(10, P.targetDigits - 1), hi = Math.pow(10, P.targetDigits);
-  let bestBoard = null;
+  const maxJoin = P.targetDigits + 1;
   for (let attempt = 0; attempt < P.tries; attempt++) {
-    const walk = randomWalk(rng, cols, rows, P.solLen); if (!walk) continue;
-    const types = slotTypes(rng, P.solLen, P.joinProb); if (!types) continue;
-    // choose solution tokens: sample many, keep the best-scoring target
-    let best = null;
-    for (let k = 0; k < 1500; k++) {
-      const toks = types.map((ty) => (ty === 'D' ? pickW(rng, DIGITS, digW) : pickW(rng, OPS, opW)));
-      // running values for negative / floor checks
-      let acc = null, op = null, num = '', dipped = false, floored = false;
-      for (const t of toks) { if (OPS.includes(t)) { const n = +num; if (op === '÷' && acc % n !== 0) floored = true; acc = acc === null ? n : op === '+' ? acc + n : op === '−' ? acc - n : op === '×' ? acc * n : Math.floor(acc / n); if (acc < 0) dipped = true; op = t; num = ''; } else num += t; }
-      if (toks.some((t, i) => (t === '×' || t === '÷') && toks[i + 1] === '1' && (i + 2 >= toks.length || OPS.includes(toks[i + 2])))) continue;
-      const v = evaluate(toks).value;
-      if (op === '÷' && acc % +num !== 0) floored = true;
-      if (!(v >= lo && v < hi) || String(v).includes('0')) continue;
-      if (P.needNegative && !dipped) continue;
-      if (P.needFloor && !floored) continue;
-      const s = String(v);
-      // don't let the target sit in plain sight as a run of digits on the path
-      if (toks.filter((t) => !OPS.includes(t)).join('').includes(s)) continue;
-      let score = rng() * 0.5;
-      if (isPrime(v)) score += P.primeTarget;
+    // 1. fill the board, then spread the operators out
+    const tiles = [];
+    for (let i = 0; i < n; i++) tiles.push(rng() < P.opFrac ? pickOp(rng, tiles, mix) : pickW(rng, DIGITS, digW));
+    if (declump(tiles, cols, rows, P, rng, nb) > 0) { P.onLog?.(`a${attempt} walls left after spreading, new fill`); continue; }
+    const board = { cols, rows, tiles };
+    // 2. which values do shorter lines make, and how many lines of the answer's length make each value
+    const census = valueCensus(board, { maxLen: L, maxJoin, lo, hi, budget: P.budget });
+    if (census.aborted) { P.onLog?.(`a${attempt} census over budget`); continue; }
+    const { short, full } = census;
+    let open = 0; for (let k = 0; k < full.length; k++) if (!short[k] && full[k] && full[k] <= P.maxSolutions) open++;
+    P.onLog?.(`a${attempt} ${census.paths.toLocaleString()} lines; ${open} target values only lines of ${L} tiles make`);
+    if (!open) continue;
+    // 3. find winding lines of the answer's length that make one of those values
+    const accept = (v) => v >= lo && v < hi && !short[v - lo] && full[v - lo] && full[v - lo] <= P.maxSolutions && !String(v).includes('0');
+    const shape = (p) => {
+      if (!shapeOk(p, cols, P)) return false;
+      const toks = p.map((c) => tiles[c]); const v = evaluate(toks).value;
+      if (toks.filter((t) => !isOp(t)).join('').includes(String(v))) return false; // target in plain sight as a digit run
+      if (P.needNegative || P.needFloor) { const f = dipsAndFloors(toks); if ((P.needNegative && !f.dipped) || (P.needFloor && !f.floored)) return false; }
+      return true;
+    };
+    const found = new Map();
+    for (let k = 0; k < 12 && found.size < P.candidates; k++) {
+      const starts = shuffle(rng, [...Array(n).keys()]);
+      const nbOrder = nb.map((l) => shuffle(rng, l.slice()));
+      const r = findLines(board, { len: L, maxJoin, accept, shape, maxStraight: P.maxStraight, starts, nbOrder, want: 3, budget: P.budget / 40 });
+      for (const l of r.lines) if (!found.has(l.value)) found.set(l.value, l);
+      if (r.exhausted && !r.lines.length) break;
+    }
+    if (!found.size) { P.onLog?.(`a${attempt} no winding line makes an open value`); continue; }
+    // 4. keep the best-scoring candidate that also has a route of 2+ lines
+    const scored = [...found.values()].map((l) => {
+      const s = String(l.value); let score = rng() * 0.5;
+      if (isPrime(l.value)) score += P.primeTarget;
       for (let i = 0; i + 2 <= s.length; i += 2) if (isPrime(+s.slice(i, i + 2))) score += P.primePieces;
-      if (!best || score > best.score) best = { toks, v, score };
+      score -= (full[l.value - lo] - 1) * 0.5; // fewer same-length answers is better
+      return { ...l, score };
+    }).sort((a, b) => b.score - a.score);
+    for (const c of scored) {
+      const route = multiLineRoute(board, c.value, { maxLen: 6, maxLines: Math.max(4, Math.ceil(P.targetDigits / 2) + 1), maxJoin: 3, budget: 3e7 });
+      if (!route) { P.onLog?.(`a${attempt} make ${c.value}: no route of 2+ lines`); continue; }
+      const out = { cols, rows, tiles, target: c.value, solution: c.path, solutionTokens: c.path.map((i) => tiles[i]), solutions: full[c.value - lo], searchSpace: census.paths, multiLines: route.lines.length, attempt, minLen: L };
+      P.onLog?.(`a${attempt} picked make ${c.value} (${out.solutions} answer${out.solutions > 1 ? 's' : ''} of ${L} tiles, none shorter)`);
+      return out;
     }
-    if (!best) continue;
-    const tiles = new Array(cols * rows).fill(null);
-    walk.forEach((cell, i) => (tiles[cell] = best.toks[i]));
-    for (let i = 0; i < tiles.length; i++) if (tiles[i] === null) tiles[i] = rng() < P.opFrac ? pickW(rng, OPS, opW) : pickW(rng, DIGITS, digW);
-    // every digit of the target gets a tile of its own (this used to be the fallback route of one-tile lines;
-    // with the 3-tile minimum the multi-line check further down is the real guarantee, this just keeps the digits around)
-    const need = {}; for (const ch of String(best.v)) need[ch] = (need[ch] || 0) + 1;
-    const onPath = new Set(walk);
-    for (const [d, n] of Object.entries(need)) {
-      let have = tiles.filter((t) => t === d).length;
-      const free = tiles.map((t, i) => i).filter((i) => !onPath.has(i) && !(tiles[i] in need));
-      while (have < n && free.length) { const i = free.splice(rng.int(0, free.length - 1), 1)[0]; tiles[i] = d; have++; }
-    }
-    const board = { cols, rows, tiles, target: best.v, solution: walk, solutionTokens: best.toks };
-    const maxJoin = P.targetDigits + 1;
-    const key = walk.join(',');
-    let r = null, stuck = false, bestCount = Infinity, sinceBest = 0;
-    const locked = (c) => { const t = tiles[c]; return !OPS.includes(t) && need[t] && tiles.filter((x) => x === t).length <= need[t]; };
-    for (let round = 0; round < P.repairRounds; round++) {
-      r = solve(board, best.v, { maxLen: P.solLen, maxJoin, limitSolutions: 60, collect: 60, budget: 4e7 });
-      if (r.aborted && r.solutions < 60) { P.onLog?.(`a${attempt} r${round} aborted sols=${r.solutions}`); break; }
-      if (r.solutions <= P.maxSolutions) break;
-      // Alternative solutions that use only planted tiles can never be broken (we never touch the planted path).
-      const alts = r.found.filter((p) => p.join(',') !== key);
-      const unbreakable = alts.filter((p) => p.every((c) => onPath.has(c))).length;
-      if (unbreakable + 1 > P.maxSolutions) { stuck = true; P.onLog?.(`a${attempt} r${round} stuck: ${unbreakable} alt solutions use only planted tiles`); break; }
-      // Greedy hitting set: count how many alternatives pass through each changeable tile; change the busiest ones.
-      const freq = new Map();
-      for (const p of alts) for (const c of p) if (!onPath.has(c) && !locked(c)) freq.set(c, (freq.get(c) || 0) + 1);
-      const hubs = [...freq.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, P.repairBatch);
-      for (const [c] of hubs) {
-        if (locked(c)) continue; // re-check: an earlier hub this round may have used up the spare copy
-        const cur = tiles[c]; let nt = cur;
-        // sometimes flip a digit to an operator or back: breaks joined-number routes much harder than a digit swap
-        // only flip when it keeps the operator share near opFrac (too many operators shrinks the search space)
-        const share = tiles.filter((t) => OPS.includes(t)).length / tiles.length;
-        const flip = rng() < P.repairFlip && (OPS.includes(cur) ? share > P.opFrac - 0.04 : share < P.opFrac + 0.04);
-        for (let k = 0; k < 10 && nt === cur; k++) nt = (OPS.includes(cur) !== flip) ? pickW(rng, OPS, opW) : pickW(rng, DIGITS, digW);
-        tiles[c] = nt;
-      }
-      if (r.solutions < bestCount) { bestCount = r.solutions; sinceBest = 0; } else if (++sinceBest >= 8) { stuck = true; P.onLog?.(`a${attempt} r${round} no progress, ${r.solutions} sols`); break; }
-    }
-    if (!r) continue;
-    if (stuck && bestBoard) continue;
-    const route = multiLineRoute(board, best.v, { maxLen: 6, maxLines: 4, maxJoin: 3, budget: 3e7 });
-    if (!route) { P.onLog?.(`a${attempt} no multi-line route, rejected`); continue; }
-    board.multiLines = route.lines.length;
-    const full = solve(board, best.v, { maxLen: P.solLen, maxJoin, budget: 2e8 });
-    P.onLog?.(`a${attempt} full: ${full.solutions} sols`); board.solutions = full.solutions; board.searchSpace = full.aborted ? null : full.paths; board.attempt = attempt;
-    if (full.solutions <= P.maxSolutions && !full.aborted) return board;
-    if (!bestBoard || full.solutions < bestBoard.solutions) bestBoard = board;
   }
-  if (bestBoard) return bestBoard;
-  // nothing met the bar: relax and try again
+  // nothing met the bar: relax the answer limit once, on the next seed
   return params.__relaxed ? null : generateBoard(seed + 1, { ...params, maxSolutions: (P.maxSolutions + 1) * 3, __relaxed: true });
+}
+
+// Operator counts on a board: { '+': n, '−': n, '×': n, '÷': n }.
+export function opCounts(tiles) { const c = { '+': 0, '−': 0, '×': 0, '÷': 0 }; for (const t of tiles) if (t in c) c[t]++; return c; }
+
+// Primeline Complete. Fills a board, then (1) counts the value of every line through all the tiles and keeps the values
+// exactly one such line makes, (2) drops any of those that a shorter line also makes, and (3) picks one as the target.
+// So the board has exactly one one-line answer, and it uses every tile.
+export function generateComplete(seed, params = {}) {
+  const P = { ...NUM_DEFAULTS, ...COMPLETE, ...params };
+  const rng = makeRng(seed);
+  const { cols, rows } = P; const n = cols * rows; const nb = neighbours(cols, rows);
+  const mix = mixOf(P); const digW = DIGITS.map((d) => ('2357'.includes(d) ? P.primeTile : 1));
+  const lo = Math.pow(10, P.minDigits - 1), hi = Math.pow(10, P.maxDigits);
+  for (let attempt = 0; attempt < P.tries; attempt++) {
+    const tiles = [];
+    for (let i = 0; i < n; i++) tiles.push(rng() < P.opFrac ? pickOp(rng, tiles, mix) : pickW(rng, DIGITS, digW));
+    if (declump(tiles, cols, rows, P, rng, nb) > 0) { P.onLog?.(`a${attempt} walls left after spreading, new fill`); continue; }
+    const board = { cols, rows, tiles };
+    const fullCount = new Map(); let lines = 0;
+    const r1 = forEachLine(board, { maxLen: n }, (v, len) => { lines++; if (len === n && v >= lo && v < hi) fullCount.set(v, (fullCount.get(v) || 0) + 1); });
+    if (r1.aborted) { P.onLog?.(`a${attempt} search over budget`); continue; }
+    const cand = new Set(); for (const [v, c] of fullCount) if (c === 1 && !String(v).includes('0')) cand.add(v);
+    if (cand.size) forEachLine(board, { maxLen: n - 1 }, (v) => { if (cand.has(v)) cand.delete(v); });
+    P.onLog?.(`a${attempt} ${lines.toLocaleString()} lines; ${fullCount.size} values from full-board lines; ${cand.size} made by exactly one line and nothing shorter`);
+    if (!cand.size) continue;
+    const scored = [...cand].map((v) => { const s = String(v); let score = rng() * 0.5 - Math.abs(s.length - 5) * 0.6; if (isPrime(v)) score += P.primeTarget; return { v, score }; }).sort((a, b) => b.score - a.score);
+    for (const { v } of scored.slice(0, 12)) {
+      const route = multiLineRoute(board, v, { maxLen: 6, maxLines: Math.max(4, Math.ceil(String(v).length / 2) + 1), maxJoin: 3, budget: 3e7 });
+      if (!route) { P.onLog?.(`a${attempt} make ${v}: no route of 2+ lines`); continue; }
+      const f = findLines(board, { len: n, maxJoin: 15, accept: (x) => x === v, starts: [...Array(n).keys()], nbOrder: nb, want: 1, budget: 1e9 });
+      if (!f.lines.length) continue;
+      const path = f.lines[0].path;
+      P.onLog?.(`a${attempt} picked make ${v}`);
+      return { cols, rows, tiles, target: v, solution: path, solutionTokens: path.map((i) => tiles[i]), solutions: 1, searchSpace: lines, multiLines: route.lines.length, attempt, minLen: n, complete: true };
+    }
+  }
+  return null;
 }

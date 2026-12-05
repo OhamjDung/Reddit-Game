@@ -1,15 +1,18 @@
 // Primeline: screens, practice, play loop, result card.
+// complete.html sets <html data-mode="complete">: one board a day whose only one-line answer uses every tile.
 import { api } from '../backend/api.js';
 import { dateForDay, TIERS } from '../core/daily.js';
 import { isOp, formula } from '../core/evaluate.js';
-import { NUM_TIERS } from '../core/generator.js';
+import { NUM_TIERS, COMPLETE } from '../core/generator.js';
 import { BoardView } from './board.js';
 import { paletteFor, applyPalette } from './palette.js';
 import { sfx } from './sfx.js';
 
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
-const TIER_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', practice: 'Warm-up', custom: 'Custom' };
+const TIER_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', practice: 'Warm-up', custom: 'Custom', complete: 'Complete' };
+const MODE = document.documentElement.dataset.mode === 'complete' ? 'complete' : 'daily';
+const isComplete = () => S.tier === 'complete' || !!S.board?.complete; // today's Complete board, or one made in the dev panel
 const EMOJI = { '#2f6f5e': '🟩', '#b5523b': '🟥', '#3b5c7a': '🟦', '#8a5a2b': '🟫', '#6a4f8a': '🟪', '#a8455a': '🟥', '#4d6a2f': '🟩', '#2f6680': '🟦' };
 export const PRACTICE = { cols: 3, rows: 3, tiles: ['1', '+', '7', '5', '×', '3', '2', '−', '9'], target: 8, solution: [0, 1, 2], solutions: 2, searchSpace: 0 };
 
@@ -20,6 +23,7 @@ const view = new BoardView($('board'), $('paths'), {
   onPath: (toks, r) => showLive(toks, r),
   onPointer: (pt, on) => moveLive(pt, on),
   onCommit: (line) => { sfx.commit(); renderBuilt(line); checkWin(); },
+  onReopen: () => renderBuilt(),
   onRefuse: (why) => { sfx.refuse(); hint({ opStart: 'Lines start on a number', used: 'That tile is already in a line', doubleOp: 'Two signs in a row don’t work', negative: 'A line can’t end below zero', short: 'Lines need at least 3 tiles', endsOnOp: 'End a line on a number' }[why]); },
 });
 export { view };
@@ -74,8 +78,9 @@ function flyIn(chip, line) {
 }
 function updateLines() {
   const n = view.lines.length, t = String(S.board.target), b = builtString();
-  let msg = n ? `${n} line${n > 1 ? 's' : ''}` : (S.practice ? 'Drag 1 → + → 7' : 'Draw a line through the tiles');
+  let msg = n ? `${n} line${n > 1 ? 's' : ''}` : (S.practice ? 'Drag 1 → + → 7' : isComplete() ? 'One line can use every tile' : 'Draw a line through the tiles');
   if (n && !t.startsWith(b)) msg += ' · tap a number to take it back';
+  else if (n && !S.won && !S.practice) msg += ' · press a line’s end to keep drawing it';
   $('p-lines').textContent = msg;
 }
 
@@ -96,8 +101,10 @@ async function showResult(res) {
   const n = res.lines, perfect = n === 1;
   $('r-kicker').textContent = `${TIER_NAME[S.tier]} · ${fmtDate(S.daily.dayIndex)}`;
   $('r-target').textContent = S.board.target;
+  const every = isComplete();
   $('r-big').textContent = perfect ? 'One line.' : `${n} lines`;
-  $('r-sub').textContent = perfect ? 'The cleanest solve there is.' : res.isNewBest ? 'New best. A one-line solve exists — can you find it?' : 'A one-line solve exists. Can you find it?';
+  $('r-sub').textContent = perfect ? (every ? 'Every tile in one line. It’s the only one there is.' : 'The cleanest solve there is.')
+    : every ? 'One line through every tile makes it. Can you find it?' : res.isNewBest ? 'New best. A one-line solve exists — can you find it?' : 'A one-line solve exists. Can you find it?';
   $('r-lines').innerHTML = view.lines.map((l) => `<span style="--c:${l.color}">${formula(l.tokens)} = <b>${l.value}</b></span>`).join('');
   $('r-best').textContent = res.best ?? '—';
   $('r-rank').textContent = res.rank ? `#${res.rank}` : '—';
@@ -123,7 +130,8 @@ async function showResult(res) {
 function shareText() {
   const n = view.lines.length;
   const squares = view.lines.map((l) => EMOJI[l.color] || '⬜').join('');
-  return `Primeline · ${fmtDate(S.daily.dayIndex)} · ${TIER_NAME[S.tier]}\n${S.board.target} in ${n} line${n > 1 ? 's' : ''}${n === 1 ? ' ⭐' : ''}\n${squares}`;
+  const title = S.tier === 'complete' ? `Primeline Complete · ${fmtDate(S.daily.dayIndex)}` : `Primeline · ${fmtDate(S.daily.dayIndex)} · ${TIER_NAME[S.tier]}`;
+  return `${title}\n${S.board.target} in ${n} line${n > 1 ? 's' : ''}${n === 1 ? ' ⭐' : ''}\n${squares}`;
 }
 $('r-share').onclick = async () => {
   const text = shareText();
@@ -159,11 +167,11 @@ function genBoard(seed, params) {
 }
 export { genBoard };
 async function startTier(tier) {
-  const t = S.daily.tiers.find((x) => x.tier === tier);
+  const t = tier === 'complete' ? S.daily.complete : S.daily.tiers.find((x) => x.tier === tier);
   let board = inflate(t.board);
   if (!board) {
     show('play'); $('p-target').textContent = '…'; $('p-lines').textContent = 'Building today’s board…';
-    board = await genBoard(t.seed, NUM_TIERS[tier]);
+    board = await genBoard(t.seed, tier === 'complete' ? { ...COMPLETE, complete: true } : NUM_TIERS[tier]);
   }
   playBoard(board, tier);
 }
@@ -176,20 +184,22 @@ async function goStart() {
   $('s-date').textContent = `Daily · ${fmtDate(S.daily.dayIndex)}`;
   const bests = await api.getBests(S.daily.dayIndex);
   const box = $('tiers'); box.innerHTML = '';
-  for (const t of TIERS) {
+  for (const t of MODE === 'complete' ? ['complete'] : TIERS) {
     const b = document.createElement('button'); b.className = 'tier' + (bests[t] != null ? ' played' : '');
-    const info = S.daily.tiers.find((x) => x.tier === t).board;
-    b.innerHTML = `<span class="name">${TIER_NAME[t]}</span><span class="best">${bests[t] != null ? `best ${bests[t]} line${bests[t] > 1 ? 's' : ''}` : info ? `make ${info.target}` : 'play'}</span>`;
+    const info = (t === 'complete' ? S.daily.complete : S.daily.tiers.find((x) => x.tier === t)).board;
+    b.innerHTML = `<span class="name">${t === 'complete' ? 'Play' : TIER_NAME[t]}</span><span class="best">${bests[t] != null ? `best ${bests[t]} line${bests[t] > 1 ? 's' : ''}` : info ? `make ${info.target}` : 'play'}</span>`;
     b.onclick = async () => {
       if (!(await api.hasPracticed()) && !Q.has('nopractice')) { S.afterPractice = t; playBoard(PRACTICE, 'practice', { practice: true }); }
       else startTier(t);
     };
     box.appendChild(b);
   }
+  // link to the other version (Complete is only offered when today has a board for it)
+  $('s-other')?.classList.toggle('hidden', MODE === 'daily' && !S.daily.complete?.board);
   const st = await api.getStreak();
   $('s-streak').textContent = st.current ? `${st.current}-day streak${st.playedToday ? '' : ' · play today to keep it'}` : '';
-  // mini preview: a 4×4 corner of today's medium board
-  const m = inflate(S.daily.tiers[1].board) || PRACTICE; const mini = $('s-mini'); mini.innerHTML = '';
+  // mini preview: a 4×4 corner of today's medium (or Complete) board
+  const m = inflate(MODE === 'complete' ? S.daily.complete?.board : S.daily.tiers[1].board) || PRACTICE; const mini = $('s-mini'); mini.innerHTML = '';
   const sol = new Set((m.solution || []).slice(0, 3));
   for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
     const i = y * m.cols + x; const t = m.tiles[i] ?? ''; const e = document.createElement('i');
