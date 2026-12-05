@@ -39,6 +39,18 @@ export function mountAdmin(S) {
   const sec = (title, open) => { const d = el('details'); if (open) d.open = true; d.appendChild(el('summary', '', title)); box.appendChild(d); return d; };
   const row = (p, label, input) => { const r = el('div', 'row'); r.appendChild(el('label', '', label)); r.appendChild(input); p.appendChild(r); return input; };
 
+
+  const btn = (p, t, f) => { const b = el('button', '', t); b.onclick = f; p.appendChild(b); return b; };
+  // Day: step through days. Reloads the page on that day with the dev panel still open.
+  const dsec = sec('Day', true); const drow = el('div', 'btns'); dsec.appendChild(drow);
+  const goDay = (di, more = {}) => { const u = new URL(location.href); u.searchParams.set('admin', '1'); u.searchParams.set('day', di); for (const [k, v] of Object.entries(more)) v == null ? u.searchParams.delete(k) : u.searchParams.set(k, v); location.href = u.href; };
+  const curDay = S.daily.dayIndex;
+  const todayDay = Math.round((Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) - Date.UTC(2026, 0, 1)) / 86400000);
+  btn(drow, '◀', () => goDay(curDay - 1));
+  drow.appendChild(el('span', '', new Date(Date.UTC(2026, 0, 1) + curDay * 86400000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) + (curDay === todayDay ? ' (today)' : '')));
+  btn(drow, '▶', () => goDay(curDay + 1));
+  btn(drow, 'Today', () => goDay(todayDay));
+
   const g = sec('Board', true);
   const ps = el('select'); for (const k of Object.keys(PRESETS)) { const o = el('option', '', k); o.value = k; ps.appendChild(o); }
   ps.value = cfg.preset; ps.onchange = () => { cfg.preset = ps.value; cfg.params = { ...NUM_DEFAULTS, ...PRESETS[ps.value] }; drawParams(); };
@@ -46,7 +58,6 @@ export function mountAdmin(S) {
   const si = el('input'); si.value = cfg.seed; si.onchange = () => (cfg.seed = si.value); row(g, 'seed', si);
   const pal = el('select'); PALETTES.forEach((p, i) => { const o = el('option', '', p.name); o.value = i; pal.appendChild(o); }); pal.onchange = () => applyPalette(PALETTES[+pal.value]); row(g, 'palette', pal);
   const b1 = el('div', 'btns'); g.appendChild(b1);
-  const btn = (p, t, f) => { const b = el('button', '', t); b.onclick = f; p.appendChild(b); return b; };
   const genB = btn(b1, 'Generate', () => gen());
   btn(b1, 'Next seed', () => { si.value = cfg.seed = String(cfg.seed).replace(/(\d+)$/, (m) => +m + 1) + (/\d$/.test(cfg.seed) ? '' : '-1'); gen(); });
   btn(b1, 'Reveal solution', () => reveal());

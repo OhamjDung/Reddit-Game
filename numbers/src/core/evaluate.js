@@ -4,9 +4,10 @@
 //  - neighbouring digits join into one number (1 then 4 = 14)
 //  - evaluated left to right like a pocket calculator, no precedence: 1 + 7 × 3 = 24
 //  - division rounds down (floor): 7 ÷ 2 = 3, -7 ÷ 2 = -4
-//  - a line can be committed only if it ends on a digit and its value is 0 or more
+//  - a line can be committed only if it is at least MIN_LINE tiles long, ends on a digit, and its value is 0 or more
 export const OPS = ['+', '−', '×', '÷'];
 export const isOp = (t) => OPS.includes(t);
+export const MIN_LINE = 3; // shortest line, in tiles
 
 export function apply(acc, op, n) {
   if (acc === null) return n;
@@ -39,7 +40,7 @@ export function canAppend(tokens, t) {
 }
 
 export function canCommit(tokens) {
-  if (!tokens.length) return false;
+  if (tokens.length < MIN_LINE) return false;
   const r = evaluate(tokens);
   return r.endsOnDigit && r.value >= 0 && Number.isSafeInteger(r.value);
 }

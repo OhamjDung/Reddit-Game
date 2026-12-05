@@ -1,8 +1,9 @@
 // Board generator. Plants a hidden one-line solution, fills the rest, then uses the solver to make sure
-// the target has few one-line solutions (fewer = harder) and that a multi-line fallback route exists.
+// the target has few one-line solutions (fewer = harder) and that a route of 2+ lines (each at least 3 tiles) exists,
+// so finishing in more lines is always possible and the line count means something.
 import { makeRng } from './rng.js';
 import { OPS, evaluate, isPrime } from './evaluate.js';
-import { neighbours, solve } from './solver.js';
+import { neighbours, solve, multiLineRoute } from './solver.js';
 
 export const NUM_DEFAULTS = {
   cols: 6, rows: 6, solLen: 7, targetDigits: 3, opFrac: 0.36,
@@ -93,7 +94,8 @@ export function generateBoard(seed, params = {}) {
     const tiles = new Array(cols * rows).fill(null);
     walk.forEach((cell, i) => (tiles[cell] = best.toks[i]));
     for (let i = 0; i < tiles.length; i++) if (tiles[i] === null) tiles[i] = rng() < P.opFrac ? pickW(rng, OPS, opW) : pickW(rng, DIGITS, digW);
-    // fallback route: every digit of the target must exist as a tile often enough to be its own line
+    // every digit of the target gets a tile of its own (this used to be the fallback route of one-tile lines;
+    // with the 3-tile minimum the multi-line check further down is the real guarantee, this just keeps the digits around)
     const need = {}; for (const ch of String(best.v)) need[ch] = (need[ch] || 0) + 1;
     const onPath = new Set(walk);
     for (const [d, n] of Object.entries(need)) {
@@ -132,6 +134,9 @@ export function generateBoard(seed, params = {}) {
     }
     if (!r) continue;
     if (stuck && bestBoard) continue;
+    const route = multiLineRoute(board, best.v, { maxLen: 6, maxLines: 4, maxJoin: 3, budget: 3e7 });
+    if (!route) { P.onLog?.(`a${attempt} no multi-line route, rejected`); continue; }
+    board.multiLines = route.lines.length;
     const full = solve(board, best.v, { maxLen: P.solLen, maxJoin, budget: 2e8 });
     P.onLog?.(`a${attempt} full: ${full.solutions} sols`); board.solutions = full.solutions; board.searchSpace = full.aborted ? null : full.paths; board.attempt = attempt;
     if (full.solutions <= P.maxSolutions && !full.aborted) return board;

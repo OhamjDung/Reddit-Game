@@ -1,5 +1,5 @@
 // Board view: tiles, drag-a-path input (8 directions, slide back to undo), path drawing, committed lines.
-import { isOp, evaluate, canAppend, canCommit } from '../core/evaluate.js';
+import { isOp, evaluate, canAppend, canCommit, MIN_LINE } from '../core/evaluate.js';
 
 export const LINE_COLORS = ['#2f6f5e', '#b5523b', '#3b5c7a', '#8a5a2b', '#6a4f8a', '#a8455a', '#4d6a2f', '#2f6680'];
 
@@ -80,7 +80,8 @@ export class BoardView {
       this.path = []; this.render(); this.hooks.onCommit?.(line);
     } else {
       const r = evaluate(toks);
-      if (toks.length && r.endsOnDigit && r.value < 0) this.hooks.onRefuse?.('negative');
+      if (toks.length && toks.length < MIN_LINE) this.hooks.onRefuse?.('short');
+      else if (r.endsOnDigit && r.value < 0) this.hooks.onRefuse?.('negative');
       else if (toks.length > 1) this.hooks.onRefuse?.('endsOnOp');
       this.path.forEach((c) => this.shake(c));
       this.path = []; this.render(); this.hooks.onPath?.([], null);

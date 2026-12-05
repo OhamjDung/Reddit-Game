@@ -1,5 +1,5 @@
 // Difficulty sweep: per tier, solution counts, search-space size and generation time over a range of days.
-// Also re-checks every guarantee: the planted path really evaluates to the target, and each target digit has a tile.
+// Also re-checks every guarantee: the planted path really evaluates to the target, and a route of 2+ lines exists.
 import { generateBoard, NUM_TIERS } from '../src/core/generator.js';
 import { seedFor } from '../src/core/daily.js';
 import { evaluate } from '../src/core/evaluate.js';
@@ -9,7 +9,7 @@ for (const tier of tiers) {
   for (let d = a; d <= b; d++) {
     const t0 = Date.now(); const B = generateBoard(seedFor(d, tier), NUM_TIERS[tier]); const ms = Date.now() - t0;
     const v = evaluate(B.solution.map((c) => B.tiles[c])).value;
-    const digitsOk = [...String(B.target)].every((ch) => B.tiles.includes(ch));
+    const digitsOk = B.multiLines >= 2;
     rows.push({ d, target: B.target, sols: B.solutions, space: B.searchSpace, ms, v, ok: v === B.target && digitsOk });
   }
   const s = rows.map((r) => r.sols).sort((x, y) => x - y); const ms = rows.map((r) => r.ms).sort((x, y) => x - y);

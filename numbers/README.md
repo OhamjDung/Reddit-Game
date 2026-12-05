@@ -10,10 +10,10 @@ A grid holds single digits (1–9) and the four signs + − × ÷.
 - The line is worked out left to right, like a pocket calculator, with no "times before plus" rule: 1 + 7 × 3 = 24.
 - Digits next to each other in a line join into one number: 1 then 4 is 14.
 - Division rounds down: 7 ÷ 2 = 3.
-- A line must start and end on a number, and must not end below zero.
+- A line must be at least 3 tiles long, start and end on a number, and must not end below zero.
 - Lift your finger to commit the line. Its value is written onto the end of a growing number: lines worth 14 and 32 build 1432.
 - Tap a committed number to take that line back.
-- Make today's target. Fewer lines is better. Every board has a one-line answer.
+- Make today's target. Fewer lines is better. Every board has a one-line answer, and also a route of two or more lines, so you can always finish.
 
 Easy, Medium and Hard boards each day. New boards at midnight UTC.
 
@@ -51,7 +51,8 @@ index.html
 src/core/      no DOM; the server can run these to check a submitted answer
   evaluate.js    line rules: left-to-right value, joining, floor division, commit checks
   solver.js      depth-first search over every line on a board; counts solutions and search space
-  generator.js   plants a one-line answer, fills the board, repairs it until few other answers exist
+  generator.js   plants a one-line answer, fills the board, repairs it until few other answers exist,
+                 and rejects any board without a route of 2+ lines
   gen-worker.js  runs the generator off the main thread
   daily.js       which day it is, seeds per (day, tier)
   daily-table.*  precomputed boards (Hard takes ~20 s to build, too slow at load time)

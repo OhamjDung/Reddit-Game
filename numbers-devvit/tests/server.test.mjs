@@ -4,6 +4,7 @@ import * as S from '../src/server/store.js';
 import { dailyInfo, isoDay } from '../../numbers/src/core/daily.js';
 import { DAILY_TABLE } from '../../numbers/src/core/daily-table.js';
 import { generateBoard, NUM_TIERS } from '../../numbers/src/core/generator.js';
+import { multiLineRoute } from '../../numbers/src/core/solver.js';
 import { isOp } from '../../numbers/src/core/evaluate.js';
 import { MemRedis } from './mem-redis.js';
 
@@ -18,11 +19,14 @@ ok(DAILY_TABLE[isoDay(day)]?.[tier] && board.target === DAILY_TABLE[isoDay(day)]
 const d = await S.getDaily(R, now);
 ok(d.tiers.length === 3 && d.tiers.every((t) => t.board && t.board.target && !('solution' in t.board) && !('solutions' in t.board)), 'boards sent to players carry no answer');
 
-// the fallback route: each digit of the target as its own one-tile line
-const used = new Set(); const fallback = [...String(board.target)].map((ch) => { const c = board.tiles.findIndex((t, i) => t === ch && !used.has(i)); used.add(c); return [c]; });
+// one tile per digit of the target: legal before the 3-tile minimum, refused now
+const used = new Set(); const oneTile = [...String(board.target)].map((ch) => { const c = board.tiles.findIndex((t, i) => t === ch && !used.has(i)); used.add(c); return [c]; });
+await throws(() => S.submitRun(R, 'alice', day, tier, { lines: oneTile }, now), 'one-tile lines are refused (3-tile minimum)');
+await throws(() => S.submitRun(R, 'alice', day, tier, { lines: [board.solution.slice(0, 2)] }, now), 'a 2-tile line is refused');
+const fallback = multiLineRoute(board, board.target).lines;
 await R.zAdd(`lb:${day}:${tier}`, { member: 'rival_a', score: 1 }, { member: 'rival_b', score: 4 });
 const r1 = await S.submitRun(R, 'alice', day, tier, { lines: fallback }, now);
-ok(r1.lines === fallback.length && r1.isNewBest && r1.tries === 1, `one line per digit: ${r1.lines} lines, new best`);
+ok(r1.lines === fallback.length && r1.isNewBest && r1.tries === 1, `a ${r1.lines}-line route (each line 3+ tiles): new best`);
 const r2 = await S.submitRun(R, 'alice', day, tier, { lines: [board.solution] }, now);
 ok(r2.lines === 1 && r2.isNewBest && r2.best === 1 && r2.tries === 2, 'the planted one-line answer scores 1 line');
 ok(r2.rank === 1 && r2.total === 3, `fewest lines ranks first; a tie (alice and rival_a, 1 line) is ordered by name: rank ${r2.rank} of ${r2.total}`);

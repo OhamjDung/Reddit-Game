@@ -20,7 +20,7 @@ const view = new BoardView($('board'), $('paths'), {
   onPath: (toks, r) => showLive(toks, r),
   onPointer: (pt, on) => moveLive(pt, on),
   onCommit: (line) => { sfx.commit(); renderBuilt(line); checkWin(); },
-  onRefuse: (why) => { sfx.refuse(); hint({ opStart: 'Lines start on a number', used: 'That tile is already in a line', doubleOp: 'Two signs in a row don’t work', negative: 'A line can’t end below zero', endsOnOp: 'End a line on a number' }[why]); },
+  onRefuse: (why) => { sfx.refuse(); hint({ opStart: 'Lines start on a number', used: 'That tile is already in a line', doubleOp: 'Two signs in a row don’t work', negative: 'A line can’t end below zero', short: 'Lines need at least 3 tiles', endsOnOp: 'End a line on a number' }[why]); },
 });
 export { view };
 
