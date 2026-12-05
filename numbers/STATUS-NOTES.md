@@ -32,10 +32,14 @@ Also fixed: two bugs that could remove a target digit from the board. That would
 |---|---|---|---|---|
 | Easy (5×5, 2-digit target) | 30/30 | ≤ 8 | ~3k | ~5 ms |
 | Medium (6×6, 3 digits) | 12/12 | ≤ 3 | ~110k | ~0.5 s |
-| Hard (6×7, 4 digits) | 11/12, then 12/12 with variant-seed retry | ≤ 3 | ~1.7M | ~18 s |
+| Hard (6×7, 4 digits) | 11/12 in the sweep; 21/21 in the shipped table (one day needed a variant seed) | ≤ 3 | ~1.7M | ~18 s |
 | Brutal (dev only, 7×7, 5 digits) | 1 example | 1 | 14.4M | 40 s |
 
 "Search space" counts every valid line up to the solution's length. On Hard a random line has roughly a 1 in 600,000 chance of being right, so it can't be brute-forced by hand.
+
+## Daily table
+
+`src/core/daily-table.js` covers 2026-12-03 to 2026-12-23 (21 days, all three tiers), rebuilt with the fixed generator. Every board meets its tier's bar.
 
 ## Known gaps
 
