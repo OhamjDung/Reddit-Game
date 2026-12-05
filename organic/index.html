@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Stonecradle</title>
+<link rel="stylesheet" href="src/ui/style.css">
+</head>
+<body>
+<canvas id="stage" aria-label="Today's structure. Tap a branch to break it."></canvas>
+
+<section id="start" class="screen">
+  <div class="start-inner">
+    <div class="kicker" id="s-date">Daily</div>
+    <h1>Stonecradle</h1>
+    <p class="lede">Break off what you can. Keep the stone up.</p>
+    <canvas id="thumb" width="260" height="200" aria-hidden="true"></canvas>
+    <div class="kicker today" id="s-kind"></div>
+    <div class="tiers" id="tiers"></div>
+    <div class="streak" id="s-streak"></div>
+  </div>
+</section>
+
+<header id="hud" class="hidden">
+  <button class="icon" id="h-back" aria-label="Back">
+    <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+  </button>
+  <div class="hud-mid">
+    <div class="kicker" id="h-tier">Medium</div>
+    <div class="score"><span id="h-score">0</span><span class="pct">%</span></div>
+  </div>
+  <button class="icon" id="h-restart" aria-label="Start over">
+    <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>
+  </button>
+</header>
+<div id="hint" class="hint hidden"></div>
+<button id="done" class="pill hidden">Stop here</button>
+
+<section id="result" class="sheet hidden" aria-live="polite">
+  <div class="card">
+    <div class="kicker" id="r-kicker">Medium · Dec 5</div>
+    <div class="r-big"><span id="r-score">0</span><span class="pct">%</span></div>
+    <div class="r-sub" id="r-sub">cleared before it gave way</div>
+    <div class="bar" id="r-bar"></div>
+    <div class="stats">
+      <div><b id="r-par">—</b><span>par</span></div>
+      <div><b id="r-best">—</b><span>your best</span></div>
+      <div><b id="r-rank">—</b><span>today</span></div>
+      <div><b id="r-streak">—</b><span>streak</span></div>
+    </div>
+    <ol class="board" id="r-board"></ol>
+    <div class="flair" id="r-flair"></div>
+    <div class="actions">
+      <button class="btn primary" id="r-share">Share</button>
+      <button class="btn" id="r-comment">Comment</button>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" id="r-again">Try again</button>
+      <button class="btn ghost" id="r-tiers">Other levels</button>
+    </div>
+  </div>
+</section>
+<div id="toast" class="toast"></div>
+<script type="module" src="src/ui/app.js"></script>
+</body>
+</html>

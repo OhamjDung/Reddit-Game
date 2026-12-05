@@ -10,9 +10,9 @@ export const TIER_PARAMS = {
   hard:   { tree: { attractors: 320, roots: 1, propRoots: 1, maxFuse: 4 }, mold: { spacing: 0.66, prune: 0.04 }, startUtil: 0.68 },
 };
 
-export function makeLevel({ seed, kind, tier = 'medium', genParams = {}, physParams = {}, settleTime = 3.5, startUtil }) {
+export function makeLevel({ seed, kind, tier = 'medium', genParams = {}, physParams = {}, settleTime = 3.5, startUtil, gen: given }) {
   const T = TIER_PARAMS[tier] || TIER_PARAMS.medium;
-  const gen = kind === 'mold' ? generateMold(seed, { ...T.mold, ...genParams }) : generateTree(seed, { ...T.tree, ...genParams });
+  const gen = given || (kind === 'mold' ? generateMold(seed, { ...T.mold, ...genParams }) : generateTree(seed, { ...T.tree, ...genParams }));
   const b = build(gen.graph, { segLen: 0.5, smoothIters: kind === 'mold' ? 3 : 2 });
   // drop the boulder straight down onto the structure
   const R = gen.boulder.r;
@@ -72,4 +72,13 @@ export function makeDailyLevel({ dayIndex, tier, kind, maxTries = 8, ...rest }) 
     if (L.valid) return L;
   }
   return L;
+}
+
+// The first-visit practice structure: a small arch with two loose twigs.
+export function practiceGen() {
+  const N = (x, y, anchor = false) => ({ x, y, anchor });
+  const nodes = [N(-1.7, 0, true), N(1.7, 0, true), N(-1.5, 2.3), N(1.5, 2.3), N(-0.75, 3.7), N(0.75, 3.7), N(-2.7, 3.1), N(2.6, 3.3), N(0, 2.9)];
+  const E = (a, b, t) => ({ a, b, t });
+  const edges = [E(0, 2, 0.3), E(1, 3, 0.3), E(2, 4, 0.24), E(3, 5, 0.24), E(4, 5, 0.2), E(2, 6, 0.1), E(3, 7, 0.1), E(2, 8, 0.12), E(8, 3, 0.12)];
+  return { graph: { nodes, edges }, boulder: { x: 0, y: 5.4, r: 0.85 }, meta: { kind: 'practice' } };
 }
