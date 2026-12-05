@@ -1,4 +1,4 @@
-// Canvas drawing for the structure, boulder and ground. Flat, two-tone, no outlines.
+// Canvas drawing for the structure, boulder and terrain. Flat, two-tone, no outlines.
 import { treeRamp, shade, tint, rgba, mix } from './palette.js';
 import { makeRng } from '../core/rng.js';
 
@@ -32,10 +32,38 @@ function blobPath(ctx, pts, cx, cy, R, rot) {
   ctx.closePath();
 }
 
-export function drawGround(ctx, v, pal) {
-  const [, gy] = toScreen(v, 0, 0);
-  ctx.fillStyle = pal.ground; ctx.fillRect(0, gy, v.w, v.h - gy);
-  ctx.fillStyle = shade(pal.ground, 0.08); ctx.fillRect(0, gy, v.w, Math.max(2, v.s * 0.06));
+// Solid rock: the ground, cliffs, a wall or a beam, each a box in world units. A darker lip marks every
+// face that is on screen, so a cliff edge or the underside of a beam reads as a surface.
+export function drawTerrain(ctx, v, pal, terrain) {
+  const lip = Math.max(2, v.s * 0.06), dark = shade(pal.ground, 0.08);
+  for (const T of terrain) {
+    const [ax, ay] = toScreen(v, T.x0, T.y1), [bx, by] = toScreen(v, T.x1, T.y0); // ay: top edge on screen, by: bottom edge
+    const x0 = Math.max(-2, ax), x1 = Math.min(v.w + 2, bx), y0 = Math.max(-2, ay), y1 = Math.min(v.h + 2, by);
+    if (x1 <= x0 || y1 <= y0) continue;
+    ctx.fillStyle = pal.ground; ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    ctx.fillStyle = dark;
+    if (ay >= 0 && ay <= v.h) ctx.fillRect(x0, ay, x1 - x0, lip);
+    if (by >= 0 && by <= v.h) ctx.fillRect(x0, by - lip, x1 - x0, lip);
+    if (ax >= 0 && ax <= v.w) ctx.fillRect(ax, y0, lip, y1 - y0);
+    if (bx >= 0 && bx <= v.w) ctx.fillRect(bx - lip, y0, lip, y1 - y0);
+  }
+}
+const FLOOR_BOX = [{ x0: -1e3, x1: 1e3, y0: -1e3, y1: 0 }];
+export function drawGround(ctx, v, pal) { drawTerrain(ctx, v, pal, FLOOR_BOX); }
+
+// Load glow. How bright and wide = how much of the stone's weight passes through the branch, measured against
+// the busiest branch on screen right now (so the main load paths always stand out, and you can watch the load
+// move when you cut). Colour = how close that branch is to breaking: orange with room to spare, red near its limit.
+export const GLOW_SAFE = '#f2661c';
+export function glowColor(pal, u) {
+  if (u <= 0.35) return GLOW_SAFE;
+  return mix(GLOW_SAFE, pal.red, Math.min(1, (u - 0.35) / 0.6));
+}
+export function glowStrength(share, u, ref = 1) {
+  const k = Math.min(1, Math.max(0, share / ref));
+  const fromShare = Math.pow(Math.max(0, (k - 0.08) / 0.92), 1.4);
+  const nearBreak = u > 0.6 ? Math.min(1, (u - 0.6) / 0.4) : 0; // a thin strand close to snapping shows even if it carries little
+  return Math.max(fromShare, nearBreak);
 }
 
 export function drawBoulder(ctx, v, pal, B, shape, alpha = 1) {
@@ -62,9 +90,16 @@ export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
   const parts = world.parts, rods = world.rods;
   const creakSteps = world.creakSteps();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-  // a branch (the thing you tap) shows one colour: the load at its most loaded point
-  const branchU = new Float64Array(world.branches.length);
-  for (const r of rods) if (r.alive && !r.hidden && !r.debris && r.branch >= 0 && r.utilS > branchU[r.branch]) branchU[r.branch] = r.utilS;
+  // a branch (the thing you tap) shows one glow: its strain and weight share at its most loaded point
+  const branchU = new Float64Array(world.branches.length), branchS = new Float64Array(world.branches.length);
+  for (const r of rods) {
+    if (!r.alive || r.hidden || r.debris || r.branch < 0) continue;
+    if (r.utilS > branchU[r.branch]) branchU[r.branch] = r.utilS;
+    if (r.shareS > branchS[r.branch]) branchS[r.branch] = r.shareS;
+  }
+  // the busiest branch now, followed slowly so a snap's jolt doesn't flash the whole web
+  let top = 0; for (const x of branchS) if (x > top) top = x;
+  world.glowRef = world.glowRef ? world.glowRef + (Math.max(0.3, top) - world.glowRef) * 0.08 : Math.max(0.3, top);
   const items = [];
   for (const r of rods) {
     if (!r.alive || r.hidden) continue;
@@ -72,34 +107,28 @@ export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
     const a = parts[r.a], b = parts[r.b];
     const [x1, y1] = toScreen(v, a.x, a.y), [x2, y2] = toScreen(v, b.x, b.y);
     const u = r.debris ? 0 : r.branch >= 0 ? branchU[r.branch] : r.utilS;
+    const share = r.debris ? 0 : r.branch >= 0 ? branchS[r.branch] : r.shareS;
     const alpha = r.debris ? Math.max(0, 1 - Math.max(0, r.debrisAge - world.p.debrisLife * 0.55) / (world.p.debrisLife * 0.45)) : 1;
     const creak = r.creak > 0 ? Math.min(1, r.creak / creakSteps) : 0;
     const pulse = creak > 0 ? 0.5 + 0.5 * Math.sin(time * 38) : (u > 0.85 ? 0.5 + 0.5 * Math.sin(time * 9) : 0);
-    items.push({ r, x1, y1, x2, y2, u, alpha, creak, pulse, w: Math.max(1.5, r.t * v.s) });
+    const k = r.debris ? 0 : glowStrength(share, u, world.glowRef);
+    items.push({ r, x1, y1, x2, y2, u, share, k, gcol: glowColor(pal, u), alpha, creak, pulse, w: Math.max(1.5, r.t * v.s) });
   }
-  if (kind === 'mold') {
-    // halo under everything: grows and brightens with load
-    for (const it of items) {
-      if (it.r.debris || it.u < 0.08) continue;
-      const g = Math.min(1.3, it.u) + it.pulse * 0.25 * (it.u > 0.85 ? 1 : 0);
-      ctx.strokeStyle = rgba(pal.halo, 0.05 + 0.22 * g * g);
-      ctx.lineWidth = it.w + v.s * (0.04 + 0.42 * g);
-      ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
-      ctx.strokeStyle = rgba(pal.halo, 0.06 + 0.5 * g * g);
-      ctx.lineWidth = it.w + v.s * (0.02 + 0.16 * g);
-      ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
-    }
+  // glow under everything (see glowStrength / glowColor)
+  for (const it of items) {
+    if (it.r.debris) continue;
+    const k = it.k; if (k < 0.02) continue;
+    const g = Math.min(1.15, k + it.pulse * 0.2 * (it.u > 0.85 ? 1 : 0));
+    const col = it.gcol;
+    ctx.strokeStyle = rgba(col, 0.07 + 0.33 * g);
+    ctx.lineWidth = it.w + Math.max(v.s * (0.06 + 0.5 * g), 16 * g);
+    ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
+    ctx.strokeStyle = rgba(col, 0.12 + 0.7 * g);
+    ctx.lineWidth = it.w + Math.max(v.s * (0.03 + 0.2 * g), 6 * g);
+    ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
   }
-  if (kind !== 'mold') {
-    for (const it of items) {
-      if (it.r.debris || it.u < 0.6) continue;
-      const k = Math.min(1, (it.u - 0.6) / 0.4) + it.pulse * 0.3 * (it.u > 0.85 ? 1 : 0);
-      ctx.strokeStyle = rgba(it.u > 0.85 ? pal.red : pal.amber, 0.12 + 0.22 * k);
-      ctx.lineWidth = it.w + v.s * (0.08 + 0.22 * k);
-      ctx.beginPath(); ctx.moveTo(it.x1, it.y1); ctx.lineTo(it.x2, it.y2); ctx.stroke();
-    }
-  }
-  const baseColor = (it) => (kind === 'mold' ? pal.strand : treeRamp(pal, it.u + it.pulse * 0.06));
+  // a slime-mold strand itself takes on the glow colour as it carries more of the weight
+  const baseColor = (it) => (kind === 'mold' ? (it.k > 0.02 ? mix(pal.strand, it.gcol, 0.8 * Math.min(1, it.k)) : pal.strand) : treeRamp(pal, it.u + it.pulse * 0.06));
   for (const it of items) {
     ctx.globalAlpha = it.alpha;
     ctx.strokeStyle = shade(baseColor(it), 0.22);

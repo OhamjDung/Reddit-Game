@@ -23,8 +23,8 @@ export function getDaily(now = new Date()) {
 
 // The score that counts is the server's own re-run of the cut list, never the client's number.
 export function scoreRun(day, tier, cuts, d = getDaily()) {
-  const t = d.tiers.find((x) => x.tier === tier); const kind = d.generator;
-  const make = () => (t.sub != null ? makeLevel({ seed: seedFor(day, tier, t.sub), kind, tier }) : makeDailyLevel({ dayIndex: day, tier, kind }));
+  const t = d.tiers.find((x) => x.tier === tier); const kind = d.generator, scene = d.scene;
+  const make = () => (t.sub != null ? makeLevel({ seed: seedFor(day, tier, t.sub), kind, scene, tier }) : makeDailyLevel({ dayIndex: day, tier, kind, scene }));
   return replay(make, cuts);
 }
 

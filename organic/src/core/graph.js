@@ -103,7 +103,7 @@ function resample(points, segLen) {
 
 // raw graph -> { particles, rods, branches }
 export function build(g, { segLen = 0.55, smoothIters = 2 } = {}) {
-  const particles = g.nodes.map((n) => ({ x: n.x, y: n.y, anchor: !!n.anchor }));
+  const particles = g.nodes.map((n) => ({ x: n.x, y: n.y, anchor: !!n.anchor, into: n.into }));
   const rods = []; const branches = [];
   const nodeT = g.nodes.map(() => 0);
   g.edges.forEach((e) => { nodeT[e.a] = Math.max(nodeT[e.a], e.t); nodeT[e.b] = Math.max(nodeT[e.b], e.t); });
@@ -121,13 +121,14 @@ export function build(g, { segLen = 0.55, smoothIters = 2 } = {}) {
     }
     branches.push(branch);
   }
-  // clamp each ground anchor: a hidden fixed point below it plus an unbreakable stub,
-  // so roots resist rotation instead of acting as hinges
+  // clamp each anchor: a hidden fixed point inside the rock (below it on the ground, behind it on a wall,
+  // above it on a ceiling) plus an unbreakable stub, so roots resist rotation instead of acting as hinges
   const n0 = particles.length;
   for (let i = 0; i < n0; i++) {
     if (!particles[i].anchor) continue;
     const hid = particles.length;
-    particles.push({ x: particles[i].x, y: particles[i].y - 0.5, anchor: true, hidden: true });
+    const into = particles[i].into || { x: 0, y: -1 };
+    particles.push({ x: particles[i].x + into.x * 0.5, y: particles[i].y + into.y * 0.5, anchor: true, hidden: true });
     rods.push({ a: hid, b: i, t: 0.3, branch: -1, hidden: true });
   }
   return { particles, rods, branches };

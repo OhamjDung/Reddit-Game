@@ -1,6 +1,6 @@
 // Daily palettes. Flat, two-tone, warm-paper family (see Cact-Us / Nessential).
 // Each day picks one by day index. Tree uses bark -> amber -> red as load rises.
-// Slime mold keeps the strand colour; a halo in `halo` grows and brightens with load.
+// Slime mold keeps the strand colour. Both kinds glow orange-to-red under load (draw.js glowColor).
 const P = (name, bg, ground, bark, strand, halo, boulder, accent) => ({ name, bg, ground, bark, strand, halo, boulder, accent,
   ink: '#1c1b19', muted: '#8b877f', amber: '#e8a33a', red: '#d8432b' });
 export const PALETTES = [

@@ -10,7 +10,7 @@ import { keepGrounded, adaptFlow, compact } from './graph.js';
 export const TREE_DEFAULTS = {
   width: 9, height: 9, roots: 2, attractors: 360, influence: 1.8, kill: 0.5, step: 0.38,
   fuseDist: 0.7, maxFuse: 10, propRoots: 2, leafT: 0.09, pipeExp: 2.2, tScale: 1.0, boulderR: 1.15, nestReach: 0.75, nestLink: 1.25, growthKeep: 0.55, loadTMin: 0.08, loadTMax: 0.5, minFlow: 0.03, flowMu: 0.5,
-  maxIter: 220, minBranchTips: 0.0,
+  maxIter: 220,
 };
 
 export function generateTree(seed, params = {}) {

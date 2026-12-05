@@ -1,17 +1,21 @@
 // Screens and flow: start -> (practice on first visit) -> play -> result.
+// Two kinds of play: the daily puzzles (scored, ranked, streaks) and random puzzles (just for practice, never submitted).
 import { api } from '../backend/api.js';
 import { makeLevel, makeDailyLevel, practiceGen } from '../core/level.js';
 import { seedFor, dateForDay, TIERS } from '../core/daily.js';
+import { SCENES, SCENE_LABEL, SCENE_BLURB } from '../core/scenes.js';
+import { FLOOR } from '../core/physics.js';
 import { paletteFor } from '../render/palette.js';
-import { fitView, drawGround, drawStructure, drawBoulder, makeBoulderShape } from '../render/draw.js';
+import { fitView, drawTerrain, drawStructure, drawBoulder, makeBoulderShape } from '../render/draw.js';
 import { Game } from './game.js';
 
 const $ = (id) => document.getElementById(id);
 const q = new URLSearchParams(location.search);
 const NAMES = { easy: 'Easy', medium: 'Medium', hard: 'Hard' };
-const KIND_LABEL = { tree: 'Today · a strangler fig', mold: 'Today · a slime mold' };
 
-const state = { daily: null, tier: 'medium', levels: {}, pristine: {}, pars: {}, pal: null, inPractice: false, lastResult: null, kind: 'tree' };
+// mode: 'daily', 'random' or 'dev' (a puzzle built in the dev panel; never submitted).
+// random = { scene, tier, seed, code, level, pristine, best }; dev = { label, restart(), best }
+const state = { daily: null, tier: 'medium', mode: 'daily', random: null, levels: {}, pristine: {}, pars: {}, pal: null, inPractice: false, lastResult: null };
 const game = new Game($('stage'), {
   onScore: (live, safe, settled) => setScore(live, settled),
   onBank: () => { const el = $('h-score').parentElement; el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump'); },
@@ -30,26 +34,30 @@ function applyPalette(pal) {
 
 function fmtDate(dayIndex) { return dateForDay(dayIndex).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); }
 const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
+// ?kind= and ?scene= are dev overrides; the table was not built for them, so its entries are ignored then
+const kindOf = () => q.get('kind') || state.daily.generator;
+const sceneOf = () => q.get('scene') || state.daily.scene;
 
 function levelFor(tier) {
   if (state.levels[tier]) return state.levels[tier];
   const d = state.daily; let t = d.tiers.find((x) => x.tier === tier);
-  const kind = q.get('kind') || d.generator;
-  // a forced structure kind (?kind=, dev only) is not what the table was built for, so ignore its entry
-  if (kind !== d.generator) t = { ...t, sub: null, par: null };
-  const L = t.sub != null ? makeLevel({ seed: seedFor(d.dayIndex, tier, t.sub), kind, tier }) : makeDailyLevel({ dayIndex: d.dayIndex, tier, kind });
+  const kind = kindOf(), scene = sceneOf();
+  if (kind !== d.generator || scene !== d.scene) t = { ...t, sub: null, par: null };
+  const L = t.sub != null ? makeLevel({ seed: seedFor(d.dayIndex, tier, t.sub), kind, scene, tier }) : makeDailyLevel({ dayIndex: d.dayIndex, tier, kind, scene });
   if (L.sub == null) L.sub = t.sub;
   state.levels[tier] = L; state.pristine[tier] = { snap: L.world.snapshot(), restY: L.restY };
-  if (t.par != null) state.pars[tier] = t.par; else requestPar(tier, kind, L.sub ?? 0);
+  if (t.par != null) state.pars[tier] = t.par; else requestPar(tier, { dayIndex: d.dayIndex, tier, kind, scene, sub: L.sub ?? 0 });
   return L;
 }
-function requestPar(tier, kind, sub) {
-  if (state.pars[tier] !== undefined) return;
-  state.pars[tier] = null;
+// par is keyed by daily tier ("medium") or by random puzzle ("rand:bridge-m-3kf9q")
+const parKey = () => (state.mode === 'random' ? `rand:${state.random.code}` : state.mode === 'dev' ? 'dev' : state.tier);
+function requestPar(key, msg) {
+  if (state.pars[key] !== undefined) return;
+  state.pars[key] = null;
   try {
     const w = new Worker(new URL('../core/par-worker.js', import.meta.url), { type: 'module' });
-    w.onmessage = (e) => { state.pars[tier] = e.data.par; w.terminate(); if (!$('result').classList.contains('hidden') && state.tier === tier) $('r-par').textContent = pct(e.data.par); };
-    w.postMessage({ dayIndex: state.daily.dayIndex, tier, kind, sub });
+    w.onmessage = (e) => { state.pars[key] = e.data.par; w.terminate(); if (!$('result').classList.contains('hidden') && parKey() === key) $('r-par').textContent = pct(e.data.par); };
+    w.postMessage(msg);
   } catch {}
 }
 function freshLevel(tier) {
@@ -57,15 +65,16 @@ function freshLevel(tier) {
   L.world.restore(p.snap); L.restY = p.restY; L.world.restY = p.restY;
   return L;
 }
+const clearHash = () => { if (location.hash) history.replaceState(null, '', location.pathname + location.search); };
 
 // ---------- start ----------
 async function showStart() {
-  game.stop();
+  game.stop(); clearHash();
   $('hud').classList.add('hidden'); $('hint').classList.add('hidden'); $('done').classList.add('hidden'); $('result').classList.add('hidden');
   $('start').classList.remove('hidden');
   const d = state.daily;
   $('s-date').textContent = `Daily · ${fmtDate(d.dayIndex)}`;
-  $('s-kind').textContent = KIND_LABEL[q.get('kind') || d.generator];
+  $('s-kind').textContent = kindOf() === 'tree' ? 'Today · a strangler fig' : `Today · ${SCENE_BLURB[sceneOf()] || 'a slime mold'}`;
   const bests = await api.getBests(d.dayIndex);
   const tiers = $('tiers'); tiers.innerHTML = '';
   for (const t of TIERS) {
@@ -74,6 +83,12 @@ async function showStart() {
     b.onclick = () => choose(t);
     tiers.appendChild(b);
   }
+  const rr = $('s-random'); rr.querySelectorAll('button').forEach((b) => b.remove());
+  for (const t of TIERS) {
+    const b = document.createElement('button'); b.className = 'link'; b.textContent = NAMES[t];
+    b.onclick = () => chooseRandom(t);
+    rr.appendChild(b);
+  }
   const st = await api.getStreak();
   $('s-streak').textContent = st.current > 0 ? `${st.current}-day streak${st.playedToday ? '' : ' · play today to keep it'}` : '';
   drawThumb();
@@ -81,24 +96,29 @@ async function showStart() {
 function drawThumb() {
   const cv = $('thumb'), ctx = cv.getContext('2d'); const d = Math.min(2, devicePixelRatio || 1);
   cv.width = 200 * d; cv.height = 154 * d; ctx.setTransform(d, 0, 0, d, 0, 0);
-  const L = levelFor('medium'); const v = fitView(L.bounds, 200, 154, { padTop: 6, padBottom: 0, padX: 8, groundBand: 0.06 });
+  const L = levelFor('medium'); const v = fitView(L.bounds, 200, 154, { padTop: 6, padBottom: 0, padX: 8, groundBand: (L.viewBand ?? 0.08) * 0.75 });
   const p = state.pristine.medium; L.world.restore(p.snap);
-  ctx.clearRect(0, 0, 200, 154); drawGround(ctx, v, state.pal); drawStructure(ctx, v, state.pal, L.world, L.kind, {}); drawBoulder(ctx, v, state.pal, L.world.boulder, makeBoulderShape(L.seed));
+  ctx.clearRect(0, 0, 200, 154); drawTerrain(ctx, v, state.pal, L.terrain || FLOOR); drawStructure(ctx, v, state.pal, L.world, L.kind, {}); drawBoulder(ctx, v, state.pal, L.world.boulder, makeBoulderShape(L.seed));
 }
 
 async function choose(tier) {
   state.tier = tier;
-  if (!(await api.hasPracticed()) && !q.has('nopractice')) return startPractice(tier);
+  if (!(await api.hasPracticed()) && !q.has('nopractice')) return startPractice({ tier });
   startPlay(tier);
+}
+async function chooseRandom(tier) {
+  state.tier = tier;
+  if (!(await api.hasPracticed()) && !q.has('nopractice')) return startPractice({ tier, random: true });
+  startRandom();
 }
 
 // ---------- practice ----------
-function startPractice(nextTier) {
-  state.inPractice = true; state.nextTier = nextTier;
-  const L = makeLevel({ seed: 7, kind: 'tree', tier: 'easy', gen: practiceGen(), startUtil: 0.55 });
-  L.kind = 'tree';
-  $('start').classList.add('hidden'); $('hud').classList.remove('hidden');
-  $('h-tier').textContent = 'Warm-up';
+// next = { tier, random } : where to go once the warm-up is done
+function startPractice(next) {
+  state.inPractice = true; state.next = next;
+  const L = makeLevel({ seed: 7, kind: 'mold', tier: 'easy', gen: practiceGen(), startUtil: 0.55 });
+  $('start').classList.add('hidden'); $('result').classList.add('hidden'); $('hud').classList.remove('hidden');
+  $('h-tier').textContent = 'Warm-up'; $('h-new').classList.add('gone');
   hint('Tap a branch to break it. Keep the stone up.');
   game.load(L, state.pal, { practice: true });
 }
@@ -108,7 +128,7 @@ function hint(text, ms) {
 }
 function onCut(n) {
   if (state.inPractice) {
-    if (n === 1) hint('Load moves to what’s left. Redder means closer to snapping.');
+    if (n === 1) hint('The glow shows where the stone’s weight goes. Red means close to snapping.');
     if (n === 3) practiceDone();
     return;
   }
@@ -117,17 +137,20 @@ function onCut(n) {
 async function practiceDone() {
   if (!state.inPractice) return;
   state.inPractice = false; await api.setPracticed();
-  hint('That’s the idea. Now today’s puzzle.');
-  setTimeout(() => { $('hint').classList.add('hidden'); startPlay(state.nextTier); }, 1600);
+  const next = state.next;
+  hint(next.random ? 'That’s the idea. Now a random puzzle.' : 'That’s the idea. Now today’s puzzle.');
+  setTimeout(() => { $('hint').classList.add('hidden'); if (next.random) startRandom(); else startPlay(next.tier); }, 1600);
 }
 
 // ---------- play ----------
-function startPlay(tier) {
-  state.tier = tier; state.inPractice = false;
+function showHud(label) {
   $('start').classList.add('hidden'); $('result').classList.add('hidden'); $('hud').classList.remove('hidden'); $('done').classList.add('hidden');
-  $('h-tier').textContent = NAMES[tier];
-  const L = freshLevel(tier);
-  game.load(L, state.pal);
+  $('h-tier').textContent = label; $('h-new').classList.remove('gone');
+}
+function startPlay(tier) {
+  state.tier = tier; state.inPractice = false; state.mode = 'daily'; clearHash();
+  showHud(NAMES[tier]);
+  game.load(freshLevel(tier), state.pal);
 }
 let lastShown = -1;
 function setScore(live, settled) {
@@ -139,24 +162,83 @@ function setScore(live, settled) {
 }
 $('done').onclick = () => game.finish('stop');
 $('h-back').onclick = () => showStart();
-$('h-restart').onclick = () => { if (state.inPractice) startPractice(state.nextTier); else startPlay(state.tier); };
+const retry = () => { if (state.inPractice) startPractice(state.next); else if (state.mode === 'random') playRandom(); else if (state.mode === 'dev') state.dev.restart(); else startPlay(state.tier); };
+$('h-restart').onclick = retry;
+$('h-new').onclick = () => startRandom();
+
+// ---------- random puzzles ----------
+// A code like "bridge-m-3kf9q" names one puzzle: scene, difficulty (e/m/h) and seed in base 36.
+// It goes in the address (#p=...), so reloading the page or sending the link plays the same puzzle again.
+const TIER_LETTER = { easy: 'e', medium: 'm', hard: 'h' }, LETTER_TIER = { e: 'easy', m: 'medium', h: 'hard' };
+const SEEDS = 36 ** 6; // codes stay at most six characters
+const puzzleCode = (p) => `${p.scene}-${TIER_LETTER[p.tier]}-${p.seed.toString(36)}`;
+function parseCode(c) {
+  const m = /^([a-z]+)-([emh])-([0-9a-z]{1,6})$/.exec(c || '');
+  return m && SCENES.includes(m[1]) ? { scene: m[1], tier: LETTER_TIER[m[2]], seed: parseInt(m[3], 36) } : null;
+}
+function randomSpec(tier) {
+  const r = new Uint32Array(2); crypto.getRandomValues(r);
+  return { scene: SCENES[r[0] % SCENES.length], tier, seed: r[1] % SEEDS };
+}
+// spec given (from a link): build exactly that puzzle. No spec: roll a new one, skipping seeds whose stone won't sit still.
+function startRandom(spec) {
+  game.stop(); state.inPractice = false;
+  $('result').classList.add('hidden'); $('done').classList.add('hidden');
+  hint('Growing a new puzzle…');
+  setTimeout(() => {
+    let sp = spec || randomSpec(state.tier), L = null;
+    for (let k = 0; k < (spec ? 1 : 8); k++) {
+      L = makeLevel({ seed: sp.seed, kind: 'mold', scene: sp.scene, tier: sp.tier });
+      if (L.valid || spec) break;
+      sp = { ...sp, seed: (sp.seed + 1) % SEEDS };
+    }
+    const code = puzzleCode(sp);
+    state.mode = 'random'; state.tier = sp.tier;
+    state.random = { ...sp, code, level: L, pristine: { snap: L.world.snapshot(), restY: L.restY }, best: null };
+    history.replaceState(null, '', `${location.pathname}${location.search}#p=${code}`);
+    requestPar(`rand:${code}`, { kind: 'mold', scene: sp.scene, tier: sp.tier, seed: sp.seed });
+    $('hint').classList.add('hidden');
+    playRandom();
+  }, 40);
+}
+function playRandom() {
+  const R = state.random, L = R.level;
+  L.world.restore(R.pristine.snap); L.restY = R.pristine.restY; L.world.restY = R.pristine.restY;
+  state.mode = 'random'; state.tier = R.tier;
+  showHud(`${NAMES[R.tier]} · ${SCENE_LABEL[R.scene]} · ${R.code.split('-')[2]}`);
+  game.load(L, state.pal);
+}
 
 // ---------- result ----------
-async function onEnd(r) {
-  if (state.inPractice) { if (r.failed) { hint('It fell. That’s how you lose a run. Let’s go again.'); setTimeout(() => startPractice(state.nextTier), 1500); } return; }
-  const d = state.daily, tier = state.tier;
-  const res = await api.submitRun(d.dayIndex, tier, { cuts: r.cuts, score: r.score });
-  state.lastResult = { ...r, ...res };
-  $('r-kicker').textContent = `${NAMES[tier]} · ${fmtDate(d.dayIndex)}`;
+// The result card has a daily layout (rank, streak, leaderboard, comment) and a random layout (puzzle code, new puzzle).
+function resultLayout(random) {
+  for (const id of ['r-rank-cell', 'r-streak-cell', 'r-board', 'r-flair', 'r-comment']) $(id).classList.toggle('gone', random);
+  for (const id of ['r-code', 'r-new']) $(id).classList.toggle('gone', !random);
+  document.querySelector('#result .stats').classList.toggle('two', random);
+  $('r-tiers').textContent = random ? 'Daily puzzles' : 'Other levels';
+}
+function fillCommon(r, par) {
   $('r-score').textContent = Math.round(r.score * 100);
-  $('r-sub').textContent = r.reason === 'stop' ? 'cleared, and it’s still standing' : r.score > 0 ? 'cleared before it gave way' : 'it gave way on the first cut';
-  const par = state.pars[tier];
-  $('r-par').textContent = pct(par); $('r-best').textContent = pct(res.best);
-  $('r-rank').textContent = res.rank ? `#${res.rank}` : '—';
-  const st = await api.getStreak(); $('r-streak').textContent = st.current || '—';
+  // a score only banks once the structure is at rest, so 0% after several quick cuts means nothing settled in between
+  $('r-sub').textContent = r.reason === 'stop' ? 'cleared, and it’s still standing' : r.score > 0 ? 'cleared before it gave way' : r.cuts.length <= 1 ? 'it gave way on the first cut' : 'it gave way before anything settled';
   const bar = $('r-bar'); bar.innerHTML = '';
   const filled = Math.round(r.score * 10), parI = par != null ? Math.round(par * 10) - 1 : -1;
   for (let i = 0; i < 10; i++) { const el = document.createElement('i'); if (i < filled) el.className = 'on'; if (i === parI) el.classList.add('par'); bar.appendChild(el); }
+}
+async function onEnd(r) {
+  if (state.inPractice) { if (r.failed) { hint('It fell. That’s how you lose a run. Let’s go again.'); setTimeout(() => startPractice(state.next), 1500); } return; }
+  if (state.mode === 'random') return randomResult(r);
+  if (state.mode === 'dev') return devResult(r);
+  const d = state.daily, tier = state.tier;
+  const res = await api.submitRun(d.dayIndex, tier, { cuts: r.cuts, score: r.score });
+  state.lastResult = { ...r, ...res };
+  resultLayout(false);
+  $('r-kicker').textContent = `${NAMES[tier]} · ${fmtDate(d.dayIndex)}`;
+  const par = state.pars[tier];
+  fillCommon(r, par);
+  $('r-par').textContent = pct(par); $('r-best').textContent = pct(res.best);
+  $('r-rank').textContent = res.rank ? `#${res.rank}` : '—';
+  const st = await api.getStreak(); $('r-streak').textContent = st.current || '—';
   const lb = await api.getLeaderboard(d.dayIndex, tier, 5);
   const ol = $('r-board'); ol.innerHTML = '';
   const row = (x, rank) => { const li = document.createElement('li'); if (x.me) li.className = 'me'; li.innerHTML = `<span><span class="n">${rank}</span>${x.me ? 'You' : x.user}</span><span class="s">${pct(x.score)}</span>`; return li; };
@@ -165,11 +247,37 @@ async function onEnd(r) {
   const fl = await api.getFlair(); $('r-flair').innerHTML = `Your flair: <b>${fl.title}</b>`;
   $('result').classList.remove('hidden');
 }
+function randomResult(r) {
+  const R = state.random;
+  R.best = Math.max(R.best ?? 0, r.score);
+  state.lastResult = { ...r, best: R.best };
+  resultLayout(true);
+  $('r-kicker').textContent = `Random · ${SCENE_LABEL[R.scene]} · ${NAMES[R.tier]}`;
+  const par = state.pars[`rand:${R.code}`];
+  fillCommon(r, par);
+  $('r-par').textContent = par === null ? '…' : pct(par); $('r-best').textContent = pct(R.best);
+  $('r-code').innerHTML = `Puzzle code <b>${R.code}</b> · ↻ replays it, and so does this page’s link`;
+  $('result').classList.remove('hidden');
+}
+function devResult(r) {
+  const D = state.dev; D.best = Math.max(D.best ?? 0, r.score);
+  state.lastResult = { ...r, best: D.best };
+  resultLayout(true); $('r-new').classList.add('gone');
+  $('r-kicker').textContent = `Dev panel · ${D.label}`;
+  const par = state.pars.dev;
+  fillCommon(r, par);
+  $('r-par').textContent = pct(par); $('r-best').textContent = pct(D.best);
+  $('r-code').textContent = 'Built in the dev panel, not submitted. ↻ restarts it; “Run bot” in the panel sets par.';
+  $('result').classList.remove('hidden');
+}
 function shareText() {
-  const r = state.lastResult, d = state.daily, par = state.pars[state.tier];
-  const sq = state.levels[state.tier]?.kind === 'mold' ? '🟨' : '🟫';
-  const bar = Array.from({ length: 10 }, (_, i) => (i < Math.round(r.score * 10) ? sq : '⬜')).join('');
-  return `Stonecradle · ${fmtDate(d.dayIndex)} · ${NAMES[state.tier]}\n${pct(r.score)} cleared${par != null ? ` · par ${pct(par)}` : ''}\n${bar}`;
+  const r = state.lastResult, par = state.pars[parKey()];
+  const bar = Array.from({ length: 10 }, (_, i) => (i < Math.round(r.score * 10) ? '🟨' : '⬜')).join('');
+  if (state.mode === 'random') {
+    const R = state.random;
+    return `Stonecradle · random ${SCENE_LABEL[R.scene].toLowerCase()} · ${NAMES[R.tier]}\n${pct(r.score)} cleared${par != null ? ` · par ${pct(par)}` : ''}\n${bar}\npuzzle ${R.code}`;
+  }
+  return `Stonecradle · ${fmtDate(state.daily.dayIndex)} · ${NAMES[state.tier]}\n${pct(r.score)} cleared${par != null ? ` · par ${pct(par)}` : ''}\n${bar}`;
 }
 function toast(t) { const el = $('toast'); el.textContent = t; el.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 1800); }
 $('r-share').onclick = async () => {
@@ -177,7 +285,8 @@ $('r-share').onclick = async () => {
   try { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); } catch { prompt('Copy your result', text); }
 };
 $('r-comment').onclick = async () => { await api.postResultComment(shareText(), state.lastResult?.image); toast('Posted to today’s thread'); };
-$('r-again').onclick = () => startPlay(state.tier);
+$('r-again').onclick = retry;
+$('r-new').onclick = () => startRandom();
 $('r-tiers').onclick = () => showStart();
 
 // ---------- boot ----------
@@ -186,6 +295,8 @@ $('r-tiers').onclick = () => showStart();
   // ?day=N: that day's real puzzles (same table entries and par as on the day itself)
   if (q.get('day')) state.daily = await api.getDaily(dateForDay(+q.get('day')));
   applyPalette(paletteFor(state.daily.paletteIndex));
+  const linked = location.hash.startsWith('#p=') ? parseCode(location.hash.slice(3)) : null;
   await showStart();
+  if (linked) startRandom(linked);
   if (q.has('admin')) import('./admin.js').then((m) => m.mountAdmin({ game, state, startPlay, applyPalette })).catch(() => {});
 })();

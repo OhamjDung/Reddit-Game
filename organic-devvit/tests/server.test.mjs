@@ -11,7 +11,7 @@ let pass = 0, failN = 0; const ok = (c, m) => { c ? pass++ : failN++; console.lo
 
 const now = new Date(); const d = S.getDaily(now); const day = d.dayIndex; const tier = 'easy';
 const t = d.tiers.find((x) => x.tier === tier);
-const L = t.sub != null ? makeLevel({ seed: seedFor(day, tier, t.sub), kind: d.generator, tier }) : makeDailyLevel({ dayIndex: day, tier, kind: d.generator });
+const L = t.sub != null ? makeLevel({ seed: seedFor(day, tier, t.sub), kind: d.generator, scene: d.scene, tier }) : makeDailyLevel({ dayIndex: day, tier, kind: d.generator, scene: d.scene });
 const run = new Run(L); const rng = makeRng('server-test'); let next = 40;
 while (!run.failed && L.world.step < 2400) { if (L.world.step === next) { const live = L.world.branches.filter((b) => !b.removed); if (live.length) run.cut(rng.pick(live).id); next += 50 + Math.floor(rng() * 40); } run.tick(); }
 for (let i = 0; i < 360 && !run.failed; i++) run.tick();

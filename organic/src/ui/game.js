@@ -1,6 +1,7 @@
 // Play view: simulation loop, input, drawing. No DOM beyond the canvas it is given.
 import { Run } from '../core/rules.js';
-import { fitView, drawGround, drawBoulder, drawStructure, pickBranch, makeBoulderShape, toWorld } from '../render/draw.js';
+import { fitView, drawTerrain, drawBoulder, drawStructure, pickBranch, makeBoulderShape, toWorld } from '../render/draw.js';
+import { FLOOR } from '../core/physics.js';
 import { FX } from '../render/fx.js';
 import { sfx } from './sfx.js';
 
@@ -32,7 +33,7 @@ export class Game {
     const d = Math.min(2, devicePixelRatio || 1); this.dpr = d;
     this.cv.width = innerWidth * d; this.cv.height = innerHeight * d;
     this.ctx.setTransform(d, 0, 0, d, 0, 0);
-    if (this.level) this.view = fitView(this.level.bounds, innerWidth, innerHeight, { padTop: this.layout.padTop, padBottom: this.layout.padBottom, padX: 18, groundBand: 0.08 });
+    if (this.level) this.view = fitView(this.level.bounds, innerWidth, innerHeight, { padTop: this.layout.padTop, padBottom: this.layout.padBottom, padX: 18, groundBand: this.level.viewBand ?? 0.08 });
   }
   pos(e) { const r = this.cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
   canCut() { return this.active && this.run && !this.run.failed && !this.ended; }
@@ -96,7 +97,7 @@ export class Game {
     ctx.save();
     ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, innerWidth, innerHeight);
     ctx.translate(this.fx.shake.x, this.fx.shake.y);
-    drawGround(ctx, v, pal);
+    drawTerrain(ctx, v, pal, this.level.terrain || FLOOR);
     const hb = this.press ? (this.press.over ? this.press.branch : -1) : this.hover;
     drawStructure(ctx, v, pal, w, this.level.kind === 'mold' ? 'mold' : 'tree', { hoverBranch: this.canCut() ? hb : -1, time: this.T });
     drawBoulder(ctx, v, pal, w.boulder, this.shape);

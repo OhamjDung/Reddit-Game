@@ -9,7 +9,7 @@ export const PHYS_DEFAULTS = {
   dt: 1 / 60,
   substeps: 48,
   E: 4e6,            // stretch stiffness per unit thickness
-  bendE: 3e6,        // bending stiffness (scaled by t^3)
+  bendE: 1.2e6,      // bending stiffness (scaled by t^3); low enough that strands visibly flex and share load
   density: 1.0,
   boulderMassRatio: 1.0, // boulder mass relative to the whole structure
   damping: 1.2,      // velocity damping per second
@@ -23,8 +23,12 @@ export const PHYS_DEFAULTS = {
 const TAU = Math.PI * 2;
 const wrap = (a) => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 
+// The flat ground (y < 0) as a solid box. Scenes add cliffs, walls and ceilings as more boxes.
+export const FLOOR = [{ x0: -1e3, x1: 1e3, y0: -1e3, y1: 0 }];
+
 export class World {
-  constructor(build, boulder, params = {}) {
+  constructor(build, boulder, params = {}, terrain = FLOOR) {
+    this.terrain = terrain;
     this.p = { ...PHYS_DEFAULTS, ...params };
     const P = this.p;
     this.parts = build.particles.map((q) => ({ x: q.x, y: q.y, px: q.x, py: q.y, vx: 0, vy: 0, m: 0, w: 0, anchor: q.anchor, debris: false }));
@@ -32,7 +36,7 @@ export class World {
       const a = this.parts[r.a], b = this.parts[r.b];
       const L = Math.hypot(b.x - a.x, b.y - a.y);
       return { id: i, a: r.a, b: r.b, L, t: r.t, branch: r.branch, hidden: !!r.hidden, mass: r.hidden ? 0 : P.density * L * r.t, alive: true, debris: false, debrisAge: 0,
-        lam: 0, axial: 0, mA: 0, mB: 0, util: 0, utilS: 0, creak: 0, strength: 1 };
+        lam: 0, axial: 0, mA: 0, mB: 0, util: 0, utilS: 0, sA: 0, sB: 0, share: 0, shareS: 0, creak: 0, strength: 1 };
     });
     this.branches = build.branches.map((b) => ({ ...b, removed: false, mass: 0 }));
     for (const r of this.rods) { this.parts[r.a].m += r.mass / 2; this.parts[r.b].m += r.mass / 2; if (r.branch >= 0) this.branches[r.branch].mass += r.mass; }
@@ -87,7 +91,7 @@ export class World {
   // ---- one fixed frame ----
   tick() {
     const P = this.p, n = P.substeps, h = P.dt / n;
-    for (const r of this.rods) { r.axial = 0; r.mA = 0; r.mB = 0; }
+    for (const r of this.rods) { r.axial = 0; r.mA = 0; r.mB = 0; r.sA = 0; r.sB = 0; }
     for (let s = 0; s < n; s++) this.substep(h, s === n - 1);
     this.step++;
     this.afterTick();
@@ -142,6 +146,10 @@ export class World {
         const ra = this.rods[c.ra], rb = this.rods[c.rb];
         if (ra.a === c.j) ra.mA += M; else ra.mB += M;
         if (rb.a === c.j) rb.mA += M; else rb.mB += M;
+        // the same twist with its direction: the joint turns one rod one way and its neighbour the other way
+        const Ms = dl / h2;
+        if (ra.a === c.j) ra.sA += Ms; else ra.sB += Ms;
+        if (rb.a === c.j) rb.sA -= Ms; else rb.sB -= Ms;
       }
     }
     // boulder vs structure rods
@@ -174,12 +182,24 @@ export class World {
       b.x -= b.w * s * dt2 * tx; b.y -= b.w * s * dt2 * ty;
     }
     if (touching) B.lastContactStep = this.step;
-    // ground
-    for (const q of parts) {
-      if (q.w === 0 || q.y >= 0) continue;
-      q.y = 0; const slip = q.x - q.px; q.x -= slip * 0.8;
+    // solid terrain: push pieces out along the shortest way, and let them barely slide along the surface
+    for (const T of this.terrain) {
+      for (const q of parts) {
+        if (q.w === 0 || q.x <= T.x0 || q.x >= T.x1 || q.y <= T.y0 || q.y >= T.y1) continue;
+        const dl = q.x - T.x0, dr = T.x1 - q.x, db = q.y - T.y0, dt = T.y1 - q.y, m = Math.min(dl, dr, db, dt);
+        if (m === dt) { q.y = T.y1; q.x -= (q.x - q.px) * 0.8; }
+        else if (m === db) { q.y = T.y0; q.x -= (q.x - q.px) * 0.8; }
+        else if (m === dl) { q.x = T.x0; q.y -= (q.y - q.py) * 0.8; }
+        else { q.x = T.x1; q.y -= (q.y - q.py) * 0.8; }
+      }
+      // the stone touching any rock means the structure failed to hold it
+      const cx = Math.max(T.x0, Math.min(T.x1, B.x)), cy = Math.max(T.y0, Math.min(T.y1, B.y));
+      const ex = B.x - cx, ey = B.y - cy, d = Math.hypot(ex, ey);
+      if (d < B.r) {
+        if (d > 1e-9) { B.x = cx + (ex / d) * B.r; B.y = cy + (ey / d) * B.r; } else B.y = T.y1 + B.r;
+        B.x -= (B.x - B.px) * 0.5; B.grounded = true;
+      }
     }
-    if (B.y - B.r < 0) { B.y = B.r; B.x -= (B.x - B.px) * 0.5; B.grounded = true; }
     // velocities
     const ih = 1 / h;
     for (const q of parts) { if (q.w === 0) continue; q.vx = (q.x - q.px) * ih; q.vy = (q.y - q.py) * ih; }
@@ -187,8 +207,11 @@ export class World {
   }
 
   // ---- loads, creaking and breaking ----
+  // util  = how close a rod is to breaking (stress / strength; 1 = breaks)
+  // share = how much of the stone's weight passes through it (force carried / stone weight; 1 = all of it)
   afterTick() {
     const P = this.p;
+    const W = this.boulder.m * P.g || 1;
     for (const r of this.rods) {
       if (!r.alive) continue;
       if (r.hidden) continue;
@@ -197,6 +220,9 @@ export class World {
       const stress = Math.abs(r.axial) / t + 6 * Math.max(r.mA, r.mB) / (t * t);
       r.util = stress / (this.sigma * r.strength);
       r.utilS += (r.util - r.utilS) * P.utilSmooth;
+      // sideways force from bending: what is left after the twists at the two ends cancel, over the length
+      r.share = Math.hypot(r.axial, (r.sA + r.sB) / Math.max(r.L, 0.3)) / W;
+      r.shareS += (r.share - r.shareS) * P.utilSmooth;
     }
     if (!this.breakEnabled) return;
     const cs = this.creakSteps();

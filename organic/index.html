@@ -17,21 +17,29 @@
     <canvas id="thumb" width="260" height="200" aria-hidden="true"></canvas>
     <div class="kicker today" id="s-kind"></div>
     <div class="tiers" id="tiers"></div>
+    <div class="random-row" id="s-random"><span><span aria-hidden="true">🎲</span> Random puzzle:</span></div>
     <div class="streak" id="s-streak"></div>
   </div>
 </section>
 
 <header id="hud" class="hidden">
-  <button class="icon" id="h-back" aria-label="Back">
-    <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
-  </button>
+  <div class="hud-side">
+    <button class="icon" id="h-back" aria-label="Back">
+      <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+  </div>
   <div class="hud-mid">
     <div class="kicker" id="h-tier">Medium</div>
     <div class="score"><span id="h-score">0</span><span class="pct">%</span></div>
   </div>
-  <button class="icon" id="h-restart" aria-label="Start over">
-    <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>
-  </button>
+  <div class="hud-side right">
+    <button class="icon" id="h-new" aria-label="New random puzzle" title="New random puzzle">
+      <svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3.5"/><circle cx="9" cy="9" r=".9" class="dot"/><circle cx="15" cy="15" r=".9" class="dot"/><circle cx="15" cy="9" r=".9" class="dot"/><circle cx="9" cy="15" r=".9" class="dot"/></svg>
+    </button>
+    <button class="icon" id="h-restart" aria-label="Start this puzzle over" title="Start this puzzle over">
+      <svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4.5h4.5"/></svg>
+    </button>
+  </div>
 </header>
 <div id="hint" class="hint hidden"></div>
 <button id="done" class="pill hidden">Stop here</button>
@@ -45,14 +53,16 @@
     <div class="stats">
       <div><b id="r-par">—</b><span>par</span></div>
       <div><b id="r-best">—</b><span>your best</span></div>
-      <div><b id="r-rank">—</b><span>today</span></div>
-      <div><b id="r-streak">—</b><span>streak</span></div>
+      <div id="r-rank-cell"><b id="r-rank">—</b><span>today</span></div>
+      <div id="r-streak-cell"><b id="r-streak">—</b><span>streak</span></div>
     </div>
+    <div class="r-code gone" id="r-code"></div>
     <ol class="board" id="r-board"></ol>
     <div class="flair" id="r-flair"></div>
     <div class="actions">
       <button class="btn primary" id="r-share">Share</button>
       <button class="btn" id="r-comment">Comment</button>
+      <button class="btn gone" id="r-new">New puzzle</button>
     </div>
     <div class="actions">
       <button class="btn ghost" id="r-again">Try again</button>
