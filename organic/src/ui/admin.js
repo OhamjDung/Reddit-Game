@@ -20,7 +20,7 @@ const css = `
 export function mountAdmin({ game, state, startPlay, applyPalette }) {
   const st = document.createElement('style'); st.textContent = css; document.head.appendChild(st);
   const box = document.createElement('div'); box.id = 'adm'; document.body.appendChild(box);
-  const cfg = { kind: state.daily.generator, tier: 'medium', seed: 1, palette: state.daily.paletteIndex % PALETTES.length, startUtil: TIER_PARAMS.medium.startUtil,
+  const cfg = { kind: new URL(location.href).searchParams.get('kind') || state.daily.generator, tier: 'medium', seed: 1, palette: state.daily.paletteIndex % PALETTES.length, startUtil: TIER_PARAMS.medium.startUtil,
     tree: { ...TREE_DEFAULTS, ...TIER_PARAMS.medium.tree }, mold: { ...MOLD_DEFAULTS, ...TIER_PARAMS.medium.mold }, phys: { ...PHYS_DEFAULTS }, rules: { ...RULES } };
   const top = el('div', 'top', 'Admin ▾'); top.onclick = () => box.classList.toggle('min'); box.appendChild(top);
   const sec = (title, open) => { const d = document.createElement('details'); if (open) d.open = true; d.appendChild(el('summary', '', title)); box.appendChild(d); return d; };
@@ -34,6 +34,19 @@ export function mountAdmin({ game, state, startPlay, applyPalette }) {
     opts.forEach(([v, t]) => { const o = document.createElement('option'); o.value = v; o.textContent = t; s.appendChild(o); });
     s.value = get(); s.onchange = () => set(s.value); r.appendChild(s); parent.appendChild(r);
   };
+
+  // Day: step through days. Reloads the page on that day with the dev panel still open.
+  const dsec = sec('Day', true); const drow = el('div', 'btns'); dsec.appendChild(drow);
+  const goDay = (di, more = {}) => { const u = new URL(location.href); u.searchParams.set('admin', '1'); u.searchParams.set('day', di); for (const [k, v] of Object.entries(more)) v == null ? u.searchParams.delete(k) : u.searchParams.set(k, v); location.href = u.href; };
+  const curDay = state.daily.dayIndex;
+  const todayDay = Math.round((Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()) - Date.UTC(2026, 0, 1)) / 86400000);
+  btn(drow, '◀', () => goDay(curDay - 1));
+  drow.appendChild(el('span', '', new Date(Date.UTC(2026, 0, 1) + curDay * 86400000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }) + (curDay === todayDay ? ' (today)' : '')));
+  btn(drow, '▶', () => goDay(curDay + 1));
+  btn(drow, 'Today', () => goDay(todayDay));
+  const scheduled = state.daily.dayIndex % 2 === 0 ? 'tree' : 'mold'; const forced = new URL(location.href).searchParams.get('kind');
+  sel(dsec, 'structure', [['', `as scheduled (${scheduled === 'tree' ? 'tree' : 'slime mold'})`], ['tree', 'fusing tree'], ['mold', 'slime mold']], () => forced || '', (v) => goDay(curDay, { kind: v || null }));
+
   const g = sec('Level', true);
   sel(g, 'generator', [['tree', 'fusing tree'], ['mold', 'slime mold']], () => cfg.kind, (v) => (cfg.kind = v));
   sel(g, 'tier preset', [['easy', 'easy'], ['medium', 'medium'], ['hard', 'hard']], () => cfg.tier, (v) => { cfg.tier = v; Object.assign(cfg.tree, TREE_DEFAULTS, TIER_PARAMS[v].tree); Object.assign(cfg.mold, MOLD_DEFAULTS, TIER_PARAMS[v].mold); cfg.startUtil = TIER_PARAMS[v].startUtil; rebuildParamSections(); });

@@ -10,6 +10,7 @@ A daily physics puzzle for Reddit. Something living has grown up from the ground
 - **Order matters.** The same cuts in a different order can end very differently.
 - **Score** is the share of the structure's weight you removed, counted when everything has come to rest. If a cut brings it all down, you keep the score you had before that cut. You can also tap **Stop here** to lock in your score while it is still standing.
 - Thicker branches are stronger. Nothing is hidden.
+- A branch is coloured by the load at its most loaded point, so the branch you tap shows one colour.
 
 ## Daily
 
@@ -24,6 +25,7 @@ A daily physics puzzle for Reddit. Something living has grown up from the ground
 ## How the structures grow
 
 - **Strangler fig.** Branches grow by *space colonization* (Runions et al., 2007): tips grow toward nearby target points in a crown shape. Tips that touch an unrelated branch fuse with it. A few branches drop prop roots to the ground, as banyans do. Branches on the stone's load path then thicken, following the *axiom of uniform stress*: trees grow thicker where they are stressed.
+  **Every branch holds weight.** Parts that carry almost none of the stone's load (under 3% of the busiest limb, setting `minFlow`) are removed, and so is every twig left ending in open air. Load is shared across paths with the flow model's reinforcement strength set to 0.5 (setting `flowMu`), so loops survive.
 - **Slime mold.** A dense web of tubes is shaped by the *Tero et al. adaptive-network model* of Physarum. Flow runs from where the stone rests down to the ground. Tubes that carry flow thicken, and idle ones wither away. What remains is an efficient web with loops.
 
 ## How the physics works
@@ -47,6 +49,7 @@ A daily physics puzzle for Reddit. Something living has grown up from the ground
 node tools/serve.mjs 8765 ..
 ```
 Then open http://localhost:8765/organic/. Add `?admin=1` for the admin panel, `?day=340` to see another day, `?nopractice` to skip the warm-up.
+The admin panel's **Day** section steps between days (◀ ▶ Today) and can force the structure to a tree or a slime mold on any day (`?kind=tree` or `?kind=mold`).
 
 ```
 node tools/build.mjs        # submission build into dist/ (no admin panel)

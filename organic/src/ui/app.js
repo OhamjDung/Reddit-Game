@@ -33,8 +33,10 @@ const pct = (x) => (x == null ? '—' : `${Math.round(x * 100)}%`);
 
 function levelFor(tier) {
   if (state.levels[tier]) return state.levels[tier];
-  const d = state.daily, t = d.tiers.find((x) => x.tier === tier);
+  const d = state.daily; let t = d.tiers.find((x) => x.tier === tier);
   const kind = q.get('kind') || d.generator;
+  // a forced structure kind (?kind=, dev only) is not what the table was built for, so ignore its entry
+  if (kind !== d.generator) t = { ...t, sub: null, par: null };
   const L = t.sub != null ? makeLevel({ seed: seedFor(d.dayIndex, tier, t.sub), kind, tier }) : makeDailyLevel({ dayIndex: d.dayIndex, tier, kind });
   if (L.sub == null) L.sub = t.sub;
   state.levels[tier] = L; state.pristine[tier] = { snap: L.world.snapshot(), restY: L.restY };
@@ -181,7 +183,8 @@ $('r-tiers').onclick = () => showStart();
 // ---------- boot ----------
 (async function boot() {
   state.daily = await api.getDaily();
-  if (q.get('day')) { const di = +q.get('day'); state.daily = { ...state.daily, dayIndex: di, generator: di % 2 === 0 ? 'tree' : 'mold', paletteIndex: di, tiers: TIERS.map((t) => ({ tier: t, seed: seedFor(di, t), sub: null, par: null })) }; }
+  // ?day=N: that day's real puzzles (same table entries and par as on the day itself)
+  if (q.get('day')) state.daily = await api.getDaily(dateForDay(+q.get('day')));
   applyPalette(paletteFor(state.daily.paletteIndex));
   await showStart();
   if (q.has('admin')) import('./admin.js').then((m) => m.mountAdmin({ game, state, startPlay, applyPalette })).catch(() => {});

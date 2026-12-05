@@ -5,11 +5,11 @@
 //  - prop roots (like a banyan): a few mid-height branches send a root straight down to the ground.
 // Thickness follows the pipe model: parent area = sum of child areas.
 import { makeRng } from './rng.js';
-import { keepGrounded, adaptFlow } from './graph.js';
+import { keepGrounded, adaptFlow, compact } from './graph.js';
 
 export const TREE_DEFAULTS = {
   width: 9, height: 9, roots: 2, attractors: 360, influence: 1.8, kill: 0.5, step: 0.38,
-  fuseDist: 0.7, maxFuse: 10, propRoots: 2, leafT: 0.09, pipeExp: 2.2, tScale: 1.0, boulderR: 1.15, nestReach: 0.75, nestLink: 1.25, growthKeep: 0.55, loadTMin: 0.08, loadTMax: 0.5,
+  fuseDist: 0.7, maxFuse: 10, propRoots: 2, leafT: 0.09, pipeExp: 2.2, tScale: 1.0, boulderR: 1.15, nestReach: 0.75, nestLink: 1.25, growthKeep: 0.55, loadTMin: 0.08, loadTMax: 0.5, minFlow: 0.03, flowMu: 0.5,
   maxIter: 220, minBranchTips: 0.0,
 };
 
@@ -130,44 +130,37 @@ export function generateTree(seed, params = {}) {
   }
   // load-adaptive thickening (Mattheck's axiom of uniform stress): limbs on the load path from the
   // boulder seat to the roots thicken; side twigs keep their growth thickness.
-  const srcs = nodes.map((n, i) => ({ i, d: Math.hypot(n.x - seat.x, n.y - seat.y) })).filter((o) => o.d < R + P.nestReach && nodes[o.i].y < seat.y + R * 0.2).map((o) => o.i);
+  // Load enters where the stone will actually rest: it is dropped straight down onto the highest part under it
+  // (level.js does the same). When growth fuses early and never reaches the planned cup, that is lower than `seat`.
+  let topY = 0; for (const n of nodes) if (Math.abs(n.x - cx0) < R * 0.9) topY = Math.max(topY, n.y);
+  const rest = { x: cx0, y: Math.min(seat.y, topY + R * 0.35) };
+  const srcs = nodes.map((n, i) => ({ i, d: Math.hypot(n.x - rest.x, n.y - rest.y) })).filter((o) => o.d < R + P.nestReach && nodes[o.i].y < rest.y + R * 0.2).map((o) => o.i);
   if (srcs.length) {
-    const Dl = adaptFlow(nodes, edges, srcs, { iters: 60, mu: 1.0, dt: 0.4, rng });
+    const Dl = adaptFlow(nodes, edges, srcs, { iters: 60, mu: P.flowMu, dt: 0.4, rng }); // mu < 1 shares load over more paths
     let mx = 0; for (const v of Dl) mx = Math.max(mx, v);
-    edges.forEach((e, k) => { const u = Math.pow(Dl[k] / mx, 0.3); e.t = Math.max(e.t * P.growthKeep, P.loadTMin + (P.loadTMax - P.loadTMin) * u, P.leafT); });
+    edges.forEach((e, k) => { const u = Math.pow(Dl[k] / mx, 0.3); e.t = Math.max(e.t * P.growthKeep, P.loadTMin + (P.loadTMax - P.loadTMin) * u, P.leafT); e.flow = Dl[k] / mx; });
   }
-  // prune tiny dead-end twigs (1-2 node stubs) so branch count stays readable
-  const g0 = keepGrounded({ nodes: nodes.map((n) => ({ x: n.x, y: n.y, anchor: n.anchor })), edges: edges.map((e) => ({ a: e.a, b: e.b, t: e.t })) });
-  const g = pruneStubs(g0, 2);
+  // parts that carry almost none of the stone's load (under minFlow of the busiest limb) are removed too;
+  // what they leave dangling goes in the dead-end pass below
+  const carried = edges.filter((e) => !(e.flow < P.minFlow));
+  // every branch must help hold the stone: remove each twig that ends in open air (repeatedly, so whole
+  // dead-end limbs go), keeping only tips that rest on the ground or under the stone. Without this, the
+  // crown's spare twigs carry nothing yet bend under their own weight and read as the most loaded parts.
+  const seatSet = new Set(srcs);
+  const g0 = keepGrounded({ nodes: nodes.map((n, i) => ({ x: n.x, y: n.y, anchor: n.anchor, seat: seatSet.has(i) })), edges: carried.map((e) => ({ a: e.a, b: e.b, t: e.t })) });
+  const g = pruneDeadEnds(g0);
   const boulder = { x: cx0, y: H + R * 1.6, r: R };
   return { graph: g, boulder, meta: { kind: 'tree', fused, woven, nodes: g.nodes.length, edges: g.edges.length } };
 }
 
-function pruneStubs(g, minLen) {
-  // remove dead-end chains shorter than minLen edges
-  for (let pass = 0; pass < 3; pass++) {
-    const deg = g.nodes.map(() => 0);
-    g.edges.forEach((e) => { deg[e.a]++; deg[e.b]++; });
-    const adjL = g.nodes.map(() => []); g.edges.forEach((e, i) => { adjL[e.a].push(i); adjL[e.b].push(i); });
-    const kill = new Uint8Array(g.nodes.length);
-    g.nodes.forEach((n, i) => {
-      if (deg[i] !== 1 || n.anchor) return;
-      const chain = [i]; let cur = i, prevE = -1;
-      for (;;) {
-        const ei = adjL[cur].find((x) => x !== prevE); if (ei === undefined) break;
-        const e = g.edges[ei]; const nx = e.a === cur ? e.b : e.a;
-        if (deg[nx] !== 2 || g.nodes[nx].anchor) break;
-        chain.push(nx); cur = nx; prevE = ei;
-        if (chain.length > minLen) break;
-      }
-      if (chain.length < minLen) chain.forEach((c) => (kill[c] = 1));
-    });
-    g = { nodes: g.nodes, edges: g.edges.filter((e) => !kill[e.a] && !kill[e.b]) };
-    // drop isolated nodes
-    const used = new Uint8Array(g.nodes.length); g.edges.forEach((e) => { used[e.a] = used[e.b] = 1; });
-    const map = new Int32Array(g.nodes.length).fill(-1); const nodes = [];
-    g.nodes.forEach((n, i) => { if (used[i]) { map[i] = nodes.length; nodes.push(n); } });
-    g = { nodes, edges: g.edges.map((e) => ({ ...e, a: map[e.a], b: map[e.b] })) };
+function pruneDeadEnds(g) {
+  const deg = g.nodes.map(() => 0); g.edges.forEach((e) => { deg[e.a]++; deg[e.b]++; });
+  const adj = g.nodes.map(() => []); g.edges.forEach((e, k) => { adj[e.a].push(k); adj[e.b].push(k); });
+  const gone = new Uint8Array(g.edges.length), dead = new Uint8Array(g.nodes.length);
+  const stack = g.nodes.map((n, i) => i).filter((i) => deg[i] <= 1 && !g.nodes[i].anchor && !g.nodes[i].seat);
+  while (stack.length) {
+    const i = stack.pop(); if (dead[i]) continue; dead[i] = 1;
+    for (const k of adj[i]) { if (gone[k]) continue; gone[k] = 1; const e = g.edges[k]; const j = e.a === i ? e.b : e.a; if (--deg[j] <= 1 && !g.nodes[j].anchor && !g.nodes[j].seat) stack.push(j); }
   }
-  return g;
+  return compact({ nodes: g.nodes, edges: g.edges.filter((_, k) => !gone[k]) }, (i) => !dead[i] && deg[i] > 0);
 }

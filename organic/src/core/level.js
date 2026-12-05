@@ -5,9 +5,9 @@ import { build, bounds } from './graph.js';
 import { World } from './physics.js';
 
 export const TIER_PARAMS = {
-  easy:   { tree: { attractors: 170, roots: 2, propRoots: 3, maxFuse: 9 }, mold: { spacing: 0.8, mu: 0.95, prune: 0.01 }, startUtil: 0.42 },
-  medium: { tree: { attractors: 240, roots: 2, propRoots: 2, maxFuse: 6 }, mold: { spacing: 0.75, mu: 0.98, prune: 0.01 }, startUtil: 0.55 },
-  hard:   { tree: { attractors: 320, roots: 1, propRoots: 1, maxFuse: 4 }, mold: { spacing: 0.7, mu: 1.02, prune: 0.015 }, startUtil: 0.68 },
+  easy:   { tree: { attractors: 170, roots: 3, propRoots: 3, maxFuse: 24, fuseDist: 1.0 }, mold: { spacing: 0.8, mu: 0.95, prune: 0.01 }, startUtil: 0.42 },
+  medium: { tree: { attractors: 240, roots: 3, propRoots: 2, maxFuse: 20, fuseDist: 1.0 }, mold: { spacing: 0.75, mu: 0.98, prune: 0.01 }, startUtil: 0.55 },
+  hard:   { tree: { attractors: 320, roots: 2, propRoots: 1, maxFuse: 14, fuseDist: 1.0 }, mold: { spacing: 0.7, mu: 1.02, prune: 0.015 }, startUtil: 0.68 },
 };
 
 export function makeLevel({ seed, kind, tier = 'medium', genParams = {}, physParams = {}, settleTime = 3.5, startUtil, gen: given }) {

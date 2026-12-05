@@ -62,13 +62,16 @@ export function drawStructure(ctx, v, pal, world, kind, opts = {}) {
   const parts = world.parts, rods = world.rods;
   const creakSteps = world.creakSteps();
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  // a branch (the thing you tap) shows one colour: the load at its most loaded point
+  const branchU = new Float64Array(world.branches.length);
+  for (const r of rods) if (r.alive && !r.hidden && !r.debris && r.branch >= 0 && r.utilS > branchU[r.branch]) branchU[r.branch] = r.utilS;
   const items = [];
   for (const r of rods) {
     if (!r.alive || r.hidden) continue;
     if (r.debris && !showDebris) continue;
     const a = parts[r.a], b = parts[r.b];
     const [x1, y1] = toScreen(v, a.x, a.y), [x2, y2] = toScreen(v, b.x, b.y);
-    const u = r.debris ? 0 : r.utilS;
+    const u = r.debris ? 0 : r.branch >= 0 ? branchU[r.branch] : r.utilS;
     const alpha = r.debris ? Math.max(0, 1 - Math.max(0, r.debrisAge - world.p.debrisLife * 0.55) / (world.p.debrisLife * 0.45)) : 1;
     const creak = r.creak > 0 ? Math.min(1, r.creak / creakSteps) : 0;
     const pulse = creak > 0 ? 0.5 + 0.5 * Math.sin(time * 38) : (u > 0.85 ? 0.5 + 0.5 * Math.sin(time * 9) : 0);
