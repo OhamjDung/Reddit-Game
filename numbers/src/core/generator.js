@@ -17,6 +17,7 @@ export const NUM_DEFAULTS = {
   tries: 30,
   repairRounds: 40,
   repairBatch: 6,
+  repairFlip: 0.3,     // chance a repaired tile switches between digit and operator
 };
 export const NUM_TIERS = {
   easy:   { cols: 5, rows: 5, solLen: 5, targetDigits: 2, wDiv: 0, wMinus: 1, maxSolutions: 8, primeTarget: 1 },
@@ -97,38 +98,42 @@ export function generateBoard(seed, params = {}) {
     const onPath = new Set(walk);
     for (const [d, n] of Object.entries(need)) {
       let have = tiles.filter((t) => t === d).length;
-      const free = tiles.map((t, i) => i).filter((i) => !onPath.has(i) && tiles[i] !== d);
+      const free = tiles.map((t, i) => i).filter((i) => !onPath.has(i) && !(tiles[i] in need));
       while (have < n && free.length) { const i = free.splice(rng.int(0, free.length - 1), 1)[0]; tiles[i] = d; have++; }
     }
     const board = { cols, rows, tiles, target: best.v, solution: walk, solutionTokens: best.toks };
     const maxJoin = P.targetDigits + 1;
     const key = walk.join(',');
-    let r = null, stuck = false;
+    let r = null, stuck = false, bestCount = Infinity, sinceBest = 0;
+    const locked = (c) => { const t = tiles[c]; return !OPS.includes(t) && need[t] && tiles.filter((x) => x === t).length <= need[t]; };
     for (let round = 0; round < P.repairRounds; round++) {
       r = solve(board, best.v, { maxLen: P.solLen, maxJoin, limitSolutions: 60, collect: 60, budget: 4e7 });
-      if (r.aborted && r.solutions < 60) break;
+      if (r.aborted && r.solutions < 60) { P.onLog?.(`a${attempt} r${round} aborted sols=${r.solutions}`); break; }
       if (r.solutions <= P.maxSolutions) break;
-      // change one tile on each of several alternative solutions (never a tile of the planted one)
+      // Alternative solutions that use only planted tiles can never be broken (we never touch the planted path).
       const alts = r.found.filter((p) => p.join(',') !== key);
-      let changed = 0;
-      for (const p of alts) {
-        if (changed >= P.repairBatch) break;
-        const cells = p.filter((c) => !onPath.has(c));
-        if (!cells.length) { stuck = true; break; }
-        const c = cells[rng.int(0, cells.length - 1)];
-        const cur = tiles[c];
-        if (!OPS.includes(cur) && need[cur] && tiles.filter((t) => t === cur).length <= need[cur]) continue;
-        let nt = cur;
-        for (let k = 0; k < 10 && nt === cur; k++) nt = OPS.includes(cur) ? pickW(rng, OPS, opW) : pickW(rng, DIGITS, digW);
-        tiles[c] = nt; changed++;
+      const unbreakable = alts.filter((p) => p.every((c) => onPath.has(c))).length;
+      if (unbreakable + 1 > P.maxSolutions) { stuck = true; P.onLog?.(`a${attempt} r${round} stuck: ${unbreakable} alt solutions use only planted tiles`); break; }
+      // Greedy hitting set: count how many alternatives pass through each changeable tile; change the busiest ones.
+      const freq = new Map();
+      for (const p of alts) for (const c of p) if (!onPath.has(c) && !locked(c)) freq.set(c, (freq.get(c) || 0) + 1);
+      const hubs = [...freq.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, P.repairBatch);
+      for (const [c] of hubs) {
+        if (locked(c)) continue; // re-check: an earlier hub this round may have used up the spare copy
+        const cur = tiles[c]; let nt = cur;
+        // sometimes flip a digit to an operator or back: breaks joined-number routes much harder than a digit swap
+        // only flip when it keeps the operator share near opFrac (too many operators shrinks the search space)
+        const share = tiles.filter((t) => OPS.includes(t)).length / tiles.length;
+        const flip = rng() < P.repairFlip && (OPS.includes(cur) ? share > P.opFrac - 0.04 : share < P.opFrac + 0.04);
+        for (let k = 0; k < 10 && nt === cur; k++) nt = (OPS.includes(cur) !== flip) ? pickW(rng, OPS, opW) : pickW(rng, DIGITS, digW);
+        tiles[c] = nt;
       }
-      if (stuck) break;
-      if (round === 12 && r.solutions > P.maxSolutions * 8 + 10) { stuck = true; break; }
+      if (r.solutions < bestCount) { bestCount = r.solutions; sinceBest = 0; } else if (++sinceBest >= 8) { stuck = true; P.onLog?.(`a${attempt} r${round} no progress, ${r.solutions} sols`); break; }
     }
     if (!r) continue;
     if (stuck && bestBoard) continue;
     const full = solve(board, best.v, { maxLen: P.solLen, maxJoin, budget: 2e8 });
-    board.solutions = full.solutions; board.searchSpace = full.aborted ? null : full.paths; board.attempt = attempt;
+    P.onLog?.(`a${attempt} full: ${full.solutions} sols`); board.solutions = full.solutions; board.searchSpace = full.aborted ? null : full.paths; board.attempt = attempt;
     if (full.solutions <= P.maxSolutions && !full.aborted) return board;
     if (!bestBoard || full.solutions < bestBoard.solutions) bestBoard = board;
   }

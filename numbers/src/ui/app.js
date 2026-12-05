@@ -1,0 +1,207 @@
+// Primeline: screens, practice, play loop, result card.
+import { api } from '../backend/api.js';
+import { dateForDay, TIERS } from '../core/daily.js';
+import { isOp, formula } from '../core/evaluate.js';
+import { NUM_TIERS } from '../core/generator.js';
+import { BoardView } from './board.js';
+import { paletteFor, applyPalette } from './palette.js';
+import { sfx } from './sfx.js';
+
+const $ = (id) => document.getElementById(id);
+const Q = new URLSearchParams(location.search);
+const TIER_NAME = { easy: 'Easy', medium: 'Medium', hard: 'Hard', practice: 'Warm-up', custom: 'Custom' };
+const EMOJI = { '#2f6f5e': '🟩', '#b5523b': '🟥', '#3b5c7a': '🟦', '#8a5a2b': '🟫', '#6a4f8a': '🟪', '#a8455a': '🟥', '#4d6a2f': '🟩', '#2f6680': '🟦' };
+export const PRACTICE = { cols: 3, rows: 3, tiles: ['1', '+', '7', '5', '×', '3', '2', '−', '9'], target: 8, solution: [0, 1, 2], solutions: 2, searchSpace: 0 };
+
+const S = { daily: null, tier: null, board: null, won: false, practice: false, worker: null, genId: 0 };
+export const state = S;
+
+const view = new BoardView($('board'), $('paths'), {
+  onPath: (toks, r) => showLive(toks, r),
+  onPointer: (pt, on) => moveLive(pt, on),
+  onCommit: (line) => { sfx.commit(); renderBuilt(line); checkWin(); },
+  onRefuse: (why) => { sfx.refuse(); hint({ opStart: 'Lines start on a number', used: 'That tile is already in a line', doubleOp: 'Two signs in a row don’t work', negative: 'A line can’t end below zero', endsOnOp: 'End a line on a number' }[why]); },
+});
+export { view };
+
+// ---------- helpers
+function fmtDate(day) { return dateForDay(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); }
+function show(id) { for (const s of ['start', 'play', 'result']) $(s).classList.toggle('hidden', s !== id); }
+let toastT; export function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1800); }
+let hintT; function hint(msg) { if (!msg) return; const h = $('hint'); h.textContent = msg; h.classList.add('on'); clearTimeout(hintT); hintT = setTimeout(() => h.classList.remove('on'), 1600); }
+function inflate(b) { return b && { ...b, tiles: Array.isArray(b.tiles) ? b.tiles : [...b.tiles] }; }
+function builtString() { return view.lines.map((l) => String(l.value)).join(''); }
+
+// ---------- live value bubble near the finger
+function showLive(toks, r) {
+  const el = $('live');
+  if (!toks.length || !r || r.value === null) { el.classList.remove('on'); return; }
+  el.textContent = r.pendingOp ? `${r.value} ${r.pendingOp}` : String(r.value);
+  el.classList.toggle('neg', r.value < 0);
+  el.classList.add('on');
+  sfx.step();
+}
+function moveLive(pt, on) {
+  const el = $('live');
+  if (!on || !pt) { el.classList.remove('on'); return; }
+  const x = Math.max(40, Math.min(innerWidth - 40, pt[0])), y = Math.max(30, pt[1] - 46);
+  el.style.left = x + 'px'; el.style.top = y + 'px';
+}
+
+// ---------- chips (one per committed line)
+function renderBuilt(newLine) {
+  const box = $('p-built'); box.innerHTML = '';
+  if (!view.lines.length) { box.innerHTML = '<span class="empty">&nbsp;</span>'; }
+  view.lines.forEach((l, k) => {
+    const c = document.createElement('button'); c.className = 'chip' + (l === newLine ? ' enter' : '');
+    c.style.setProperty('--c', l.color); c.textContent = l.value; c.title = formula(l.tokens) + ' — tap to remove';
+    c.setAttribute('aria-label', `Line ${k + 1}: ${formula(l.tokens)} = ${l.value}. Tap to remove.`);
+    c.onclick = () => { if (S.won) return; view.removeLine(k); sfx.remove(); renderBuilt(); updateLines(); };
+    box.appendChild(c);
+    if (l === newLine) flyIn(c, l);
+  });
+  updateLines();
+}
+// The new chip starts on top of the line's last tile and springs up into the row.
+function flyIn(chip, line) {
+  const from = view.tileEls[line.cells[line.cells.length - 1]].getBoundingClientRect();
+  const to = chip.getBoundingClientRect();
+  const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
+  chip.classList.remove('enter');
+  chip.style.transition = 'none'; chip.style.transform = `translate(${dx}px, ${dy}px) scale(.7)`; chip.style.opacity = '.4';
+  void chip.offsetWidth;
+  chip.style.transition = ''; chip.style.transform = ''; chip.style.opacity = '';
+}
+function updateLines() {
+  const n = view.lines.length, t = String(S.board.target), b = builtString();
+  let msg = n ? `${n} line${n > 1 ? 's' : ''}` : (S.practice ? 'Drag 1 → + → 7' : 'Draw a line through the tiles');
+  if (n && !t.startsWith(b)) msg += ' · tap a number to take it back';
+  $('p-lines').textContent = msg;
+}
+
+// ---------- win
+async function checkWin() {
+  if (builtString() !== String(S.board.target)) return;
+  S.won = true; view.enabled = false;
+  const n = view.lines.length;
+  $('p-target').classList.add('won');
+  n === 1 ? sfx.perfect() : sfx.win();
+  view.wave();
+  if (S.practice) { await api.setPracticed(); setTimeout(() => { toast('Nice. Now today’s puzzle.'); startTier(S.afterPractice || 'easy'); }, 1100); return; }
+  const res = S.tier === 'custom' ? { lines: n, best: n, tries: 1, rank: null, total: null, isNewBest: false } : await api.submitRun(S.daily.dayIndex, S.tier, { lines: view.lines.map((l) => l.cells) });
+  setTimeout(() => showResult(res), 1150);
+}
+
+async function showResult(res) {
+  const n = res.lines, perfect = n === 1;
+  $('r-kicker').textContent = `${TIER_NAME[S.tier]} · ${fmtDate(S.daily.dayIndex)}`;
+  $('r-target').textContent = S.board.target;
+  $('r-big').textContent = perfect ? 'One line.' : `${n} lines`;
+  $('r-sub').textContent = perfect ? 'The cleanest solve there is.' : res.isNewBest ? 'New best. A one-line solve exists — can you find it?' : 'A one-line solve exists. Can you find it?';
+  $('r-lines').innerHTML = view.lines.map((l) => `<span style="--c:${l.color}">${formula(l.tokens)} = <b>${l.value}</b></span>`).join('');
+  $('r-best').textContent = res.best ?? '—';
+  $('r-rank').textContent = res.rank ? `#${res.rank}` : '—';
+  $('r-tries').textContent = res.tries ?? '—';
+  const st = await api.getStreak(); $('r-streak').textContent = st.current;
+  const ol = $('r-board'); ol.innerHTML = '';
+  if (S.tier !== 'custom') {
+    const lb = await api.getLeaderboard(S.daily.dayIndex, S.tier, 5);
+    const rows = lb.top.map((r, i) => ({ ...r, rank: i + 1 }));
+    if (lb.me && lb.me.rank > rows.length) rows.push({ gap: true }, lb.me);
+    for (const r of rows) {
+      const li = document.createElement('li');
+      if (r.gap) { li.className = 'gap'; li.textContent = '···'; }
+      else { li.className = r.me ? 'me' : ''; li.innerHTML = `<span class="n">${r.rank}</span><span>${r.me ? 'you' : 'u/' + r.user}</span><b>${r.score} line${r.score > 1 ? 's' : ''}</b>`; }
+      ol.appendChild(li);
+    }
+  }
+  const f = await api.getFlair(); $('r-flair').textContent = `Flair: ${f.title}`;
+  S.lastResult = res;
+  $('result').classList.remove('hidden');
+}
+
+function shareText() {
+  const n = view.lines.length;
+  const squares = view.lines.map((l) => EMOJI[l.color] || '⬜').join('');
+  return `Primeline · ${fmtDate(S.daily.dayIndex)} · ${TIER_NAME[S.tier]}\n${S.board.target} in ${n} line${n > 1 ? 's' : ''}${n === 1 ? ' ⭐' : ''}\n${squares}`;
+}
+$('r-share').onclick = async () => {
+  const text = shareText();
+  try { if (navigator.share) { await navigator.share({ text }); return; } } catch {}
+  try { await navigator.clipboard.writeText(text); toast('Copied to clipboard'); } catch { toast(text.split('\n')[1]); }
+};
+$('r-comment').onclick = async () => { await api.postResultComment(shareText()); toast('Posted as a comment'); $('r-comment').disabled = true; };
+$('r-again').onclick = () => { $('result').classList.add('hidden'); restart(); };
+$('r-tiers').onclick = () => { $('result').classList.add('hidden'); goStart(); };
+
+// ---------- play
+function restart() {
+  S.won = false; view.enabled = true; view.clear(); $('p-target').classList.remove('won'); renderBuilt();
+}
+export function playBoard(board, tier, { practice = false } = {}) {
+  S.board = board; S.tier = tier; S.practice = practice; S.won = false;
+  $('p-tier').textContent = TIER_NAME[tier] + (practice ? '' : ` · ${fmtDate(S.daily.dayIndex)}`);
+  $('p-target').textContent = board.target; $('p-target').classList.remove('won');
+  $('result').classList.add('hidden'); $('r-comment').disabled = false;
+  show('play');
+  view.enabled = true;
+  view.setBoard(board, { colorOffset: practice ? 0 : (S.daily.dayIndex % 3) });
+  renderBuilt();
+  S.onBoard?.(board);
+}
+function genBoard(seed, params) {
+  if (!S.worker) S.worker = new Worker(new URL('../core/gen-worker.js', import.meta.url), { type: 'module' });
+  const id = ++S.genId;
+  return new Promise((res, rej) => {
+    const h = (e) => { if (e.data.id !== id) return; S.worker.removeEventListener('message', h); e.data.error ? rej(new Error(e.data.error)) : res({ ...e.data.board, ms: e.data.ms }); };
+    S.worker.addEventListener('message', h); S.worker.postMessage({ id, seed, params });
+  });
+}
+export { genBoard };
+async function startTier(tier) {
+  const t = S.daily.tiers.find((x) => x.tier === tier);
+  let board = inflate(t.board);
+  if (!board) {
+    show('play'); $('p-target').textContent = '…'; $('p-lines').textContent = 'Building today’s board…';
+    board = await genBoard(t.seed, NUM_TIERS[tier]);
+  }
+  playBoard(board, tier);
+}
+$('p-back').onclick = () => goStart();
+$('p-restart').onclick = () => { if (!S.won) restart(); };
+
+// ---------- start
+async function goStart() {
+  show('start');
+  $('s-date').textContent = `Daily · ${fmtDate(S.daily.dayIndex)}`;
+  const bests = await api.getBests(S.daily.dayIndex);
+  const box = $('tiers'); box.innerHTML = '';
+  for (const t of TIERS) {
+    const b = document.createElement('button'); b.className = 'tier' + (bests[t] != null ? ' played' : '');
+    const info = S.daily.tiers.find((x) => x.tier === t).board;
+    b.innerHTML = `<span class="name">${TIER_NAME[t]}</span><span class="best">${bests[t] != null ? `best ${bests[t]} line${bests[t] > 1 ? 's' : ''}` : info ? `make ${info.target}` : 'play'}</span>`;
+    b.onclick = async () => {
+      if (!(await api.hasPracticed()) && !Q.has('nopractice')) { S.afterPractice = t; playBoard(PRACTICE, 'practice', { practice: true }); }
+      else startTier(t);
+    };
+    box.appendChild(b);
+  }
+  const st = await api.getStreak();
+  $('s-streak').textContent = st.current ? `${st.current}-day streak${st.playedToday ? '' : ' · play today to keep it'}` : '';
+  // mini preview: a 4×4 corner of today's medium board
+  const m = inflate(S.daily.tiers[1].board) || PRACTICE; const mini = $('s-mini'); mini.innerHTML = '';
+  const sol = new Set((m.solution || []).slice(0, 3));
+  for (let y = 0; y < 4; y++) for (let x = 0; x < 4; x++) {
+    const i = y * m.cols + x; const t = m.tiles[i] ?? ''; const e = document.createElement('i');
+    e.textContent = t; if (isOp(t)) e.className = 'op'; if (y === 1 && x < 3) e.classList.add('on'); mini.appendChild(e);
+  }
+}
+
+// ---------- boot
+(async function boot() {
+  const day = Q.has('day') ? new Date(Date.UTC(2026, 0, 1) + +Q.get('day') * 86400000) : new Date();
+  S.daily = await api.getDaily(day);
+  applyPalette(paletteFor(S.daily.dayIndex));
+  if (Q.has('admin')) import('./admin.js').then((m) => m.mountAdmin(S));
+  if (Q.has('tier')) startTier(Q.get('tier')); else goStart();
+})();
