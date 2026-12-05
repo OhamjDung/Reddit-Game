@@ -1,0 +1,22 @@
+{
+  "name": "primeline",
+  "private": true,
+  "type": "module",
+  "license": "BSD-3-Clause",
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "test": "node tests/server.test.mjs",
+    "login": "devvit login",
+    "dev": "npm run build && devvit playtest",
+    "deploy": "npm run build && devvit upload"
+  },
+  "dependencies": {
+    "@devvit/web": "0.15.6",
+    "devvit": "0.15.6",
+    "hono": "^4.13.17",
+    "@hono/node-server": "^2.1.6"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0"
+  }
+}

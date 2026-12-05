@@ -1,0 +1,25 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "primeline",
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": { "entry": "splash.html", "height": "tall" },
+      "game": { "entry": "game.html" }
+    }
+  },
+  "server": { "dir": "dist/server", "entry": "index.cjs" },
+  "permissions": {
+    "redis": true,
+    "reddit": { "enable": true, "scope": "user" }
+  },
+  "menu": {
+    "items": [
+      { "label": "Post today's Primeline", "description": "Creates today's puzzle post", "location": "subreddit", "forUserType": "moderator", "endpoint": "/internal/menu/post-create" }
+    ]
+  },
+  "triggers": { "onAppInstall": "/internal/triggers/on-app-install" },
+  "scheduler": {
+    "tasks": { "daily-post": { "endpoint": "/internal/cron/daily-post", "cron": "1 0 * * *" } }
+  }
+}

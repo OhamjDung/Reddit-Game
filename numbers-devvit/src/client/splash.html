@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Primeline</title>
+<style>
+  :root { --bg: #f4f3ef; --tile: #e9e5db; --tile-op: #dbe6df; --accent: #2f6f5e; --ink: #1c1b19; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: "Helvetica Neue", Helvetica, "Segoe UI", system-ui, sans-serif; }
+  main { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 12px; box-sizing: border-box; }
+  .kicker { font: 600 10.5px/1 sans-serif; letter-spacing: .2em; text-transform: uppercase; color: #8b877f; }
+  h1 { font: italic 400 46px/1 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; margin: 4px 0; letter-spacing: -.02em; }
+  p { font: italic 16px/1.35 "Iowan Old Style", Palatino, Georgia, serif; color: #4a4741; margin: 0 0 8px; }
+  .target { font: 700 30px/1 sans-serif; letter-spacing: .02em; min-height: 30px; }
+  .mini { display: grid; grid-template-columns: repeat(4, 28px); gap: 5px; margin: 6px 0; }
+  .mini i { width: 28px; height: 28px; border-radius: 8px; background: var(--tile); display: grid; place-items: center; font: 700 13px/1 sans-serif; font-style: normal; }
+  .mini i.op { background: var(--tile-op); color: var(--accent); }
+  button { font: 600 16px sans-serif; color: var(--bg); background: var(--ink); border: 0; border-radius: 999px; padding: 12px 34px; cursor: pointer; margin-top: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <div class="kicker" id="date">Daily</div>
+  <h1>Primeline</h1>
+  <p>Drag through the tiles to make the number.</p>
+  <div class="kicker">Make</div>
+  <div class="target" id="target"></div>
+  <div class="mini" id="mini" aria-hidden="true"></div>
+  <div class="kicker" id="best"></div>
+  <button id="play">Play</button>
+</main>
+<script type="module" src="splash.js"></script>
+</body>
+</html>
