@@ -1,0 +1,16 @@
+<!doctype html><html><head><meta charset="utf-8"><title>gallery</title><style>body{margin:0;background:#ddd;display:grid;grid-template-columns:repeat(4,1fr);gap:2px}canvas{width:100%;display:block}</style></head><body>
+<script type="module">
+import { makeLevel } from './src/core/level.js';
+import { fitView, drawGround, drawBoulder, drawStructure, makeBoulderShape } from './src/render/draw.js';
+import { paletteFor } from './src/render/palette.js';
+const q = new URLSearchParams(location.search);
+const kind = q.get('kind') || 'tree', tier = q.get('tier') || 'medium', s0 = +(q.get('s0') || 1), n = +(q.get('n') || 8);
+const gp = q.get('gp') ? JSON.parse(q.get('gp')) : {};
+for (let i = 0; i < n; i++) {
+  const seed = s0 + i; const cv = document.createElement('canvas'); cv.width = 400; cv.height = 460; document.body.appendChild(cv);
+  const ctx = cv.getContext('2d'); const L = makeLevel({ seed, kind, tier, genParams: gp }); const pal = paletteFor(seed);
+  const v = fitView(L.bounds, 400, 460, { padTop: 20, padBottom: 10 });
+  ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, 400, 460); drawGround(ctx, v, pal); drawStructure(ctx, v, pal, L.world, kind, {}); drawBoulder(ctx, v, pal, L.world.boulder, makeBoulderShape(seed));
+  ctx.fillStyle = '#000'; ctx.font = '11px monospace'; ctx.fillText(`${seed} br${L.meta.branches} drop ${(L.restY / L.height).toFixed(2)}`, 6, 14);
+}
+</script></body></html>

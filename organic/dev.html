@@ -1,0 +1,43 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>dev</title><style>html,body{margin:0;height:100%;overflow:hidden;font:12px system-ui}canvas{position:fixed;inset:0;width:100vw;height:100vh;touch-action:none}
+#ui{position:fixed;left:8px;top:8px;z-index:2;background:#fffc;padding:6px;border:1px solid #ccc}#st{white-space:pre;font:11px monospace}</style></head><body>
+<canvas id="c"></canvas><div id="ui"><select id="kind"><option>tree</option><option>mold</option></select>
+<select id="tier"><option>easy</option><option selected>medium</option><option>hard</option></select>
+<input id="seed" value="1" size="5"><button id="go">gen</button><button id="pause">pause</button><div id="st"></div></div>
+<script type="module">
+import { makeLevel, checkFail } from './src/core/level.js';
+import { fitView, drawGround, drawBoulder, drawStructure, pickBranch, makeBoulderShape } from './src/render/draw.js';
+import { FX } from './src/render/fx.js';
+import { paletteFor } from './src/render/palette.js';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+let L, view, shape, pal, hover = -1, fail = null, paused = false, fx = new FX();
+const $ = (id) => document.getElementById(id);
+function gen() {
+  const q = new URLSearchParams(location.search);
+  L = makeLevel({ seed: +$('seed').value, kind: $('kind').value, tier: $('tier').value });
+  shape = makeBoulderShape(+$('seed').value); pal = paletteFor(+$('seed').value); fail = null; resize();
+  window.L = L;
+}
+function resize() { const d = devicePixelRatio || 1; cv.width = innerWidth * d; cv.height = innerHeight * d; ctx.setTransform(d, 0, 0, d, 0, 0); view = fitView(L.bounds, innerWidth, innerHeight); }
+addEventListener('resize', resize);
+$('go').onclick = gen; $('pause').onclick = () => (paused = !paused);
+const q = new URLSearchParams(location.search); if (q.get('kind')) $('kind').value = q.get('kind'); if (q.get('seed')) $('seed').value = q.get('seed'); if (q.get('tier')) $('tier').value = q.get('tier');
+cv.addEventListener('pointermove', (e) => { hover = pickBranch(L.world, view, e.clientX, e.clientY); });
+cv.addEventListener('pointerdown', (e) => { const b = pickBranch(L.world, view, e.clientX, e.clientY); if (b >= 0) L.world.cutBranch(b); });
+gen();
+let last = performance.now(), acc = 0, T = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; T += dt;
+  if (!paused) { acc += dt; while (acc >= L.world.p.dt) { L.world.tick(); acc -= L.world.p.dt; if (!fail) fail = checkFail(L); } }
+  for (const ev of L.world.events) if (ev.type === 'cut' || ev.type === 'snap') fx.burst(view, ev, L.kind, pal);
+  L.world.events = [];
+  fx.update(dt);
+  ctx.save(); ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, innerWidth, innerHeight); ctx.translate(fx.shake.x, fx.shake.y);
+  drawGround(ctx, view, pal); drawStructure(ctx, view, pal, L.world, L.kind, { hoverBranch: hover, time: T }); drawBoulder(ctx, view, pal, L.world.boulder, shape); fx.draw(ctx);
+  ctx.restore();
+  const w = L.world; const mu = Math.max(...w.rods.filter(r => r.alive && !r.debris).map(r => r.utilS));
+  $('st').textContent = `${JSON.stringify(L.meta)}\nstep ${w.step} removed ${(w.removedFraction()*100).toFixed(1)}% maxU ${mu.toFixed(2)} fail ${fail} by ${L.world.boulder.y.toFixed(2)} rest ${L.restY.toFixed(2)}`;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script></body></html>
