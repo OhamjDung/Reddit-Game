@@ -1,11 +1,13 @@
 // Board generator. Fills a board with operators spread out (no walls you cannot cross) and held near fixed shares,
-// then picks the hidden one-line answer: a winding line covering at least a third of the tiles whose value no
-// shorter line can make, and that only a few lines of the same length make. One search pass over every line up to the
-// answer's length finds which values qualify; a second search finds a winding line that makes one of them.
+// then picks the hidden one-line answer: a winding line covering at least a third of the tiles. No short line (up to
+// half the answer's length) may make its value, so there is no easy pattern; a few longer lines may, and they count as
+// answers. The answer stays easy to work out in your head: its running total never has more digits than the target,
+// and it joins at most 2 digits into one number. One search pass over every line up to the answer's length finds
+// which values qualify; a second search finds a winding line that makes one of them.
 // A route of 2+ lines (each at least 3 tiles) must also exist, so finishing in more lines is always possible.
 // Primeline Complete is the same thing with the answer length set to every tile on the board.
 import { makeRng } from './rng.js';
-import { OPS, evaluate, isPrime, isOp } from './evaluate.js';
+import { OPS, evaluate, isPrime, isOp, MIN_LINE } from './evaluate.js';
 import { neighbours, valueCensus, findLines, multiLineRoute, forEachLine } from './solver.js';
 
 export const NUM_DEFAULTS = {
@@ -18,7 +20,12 @@ export const NUM_DEFAULTS = {
   primeTile: 2.5,      // weight of digits 2,3,5,7 relative to others
   primeTarget: 3,      // score bonus for a prime target
   primePieces: 1,      // score bonus per prime piece when the target is split into 2-digit pieces
-  maxSolutions: 3,     // most one-line answers allowed; none may be shorter than the answer
+  maxSolutions: 3,     // most one-line answers allowed, of any length
+  easyFrac: 0.5,       // no line of up to this share of the answer's length may make the target (no easy pattern);
+                       // longer lines may, and count as answers
+  // keep the answer easy to work out in your head
+  maxJoinAns: 2,       // the answer joins at most this many digits into one number
+  runDigits: 0,        // the answer's running total never has more digits than this (0 = the target's digits)
   // shape of the answer
   maxStraight: 3,      // longest straight run, in tiles
   minTurnFrac: 0.45,   // share of steps that must change direction
@@ -34,9 +41,9 @@ export const NUM_DEFAULTS = {
   budget: 4e9,         // solver node budget per search
 };
 export const NUM_TIERS = {
-  easy:   { cols: 5, rows: 5, targetDigits: 4, maxSolutions: 4, primeTarget: 1 },
-  medium: { cols: 6, rows: 6, targetDigits: 5, maxSolutions: 3 },
-  hard:   { cols: 6, rows: 7, targetDigits: 6, maxSolutions: 3, primeTarget: 4 },
+  easy:   { cols: 5, rows: 5, targetDigits: 3, maxSolutions: 4, primeTarget: 1 },
+  medium: { cols: 5, rows: 5, targetDigits: 4, maxSolutions: 3 },
+  hard:   { cols: 5, rows: 6, targetDigits: 5, maxSolutions: 3, primeTarget: 4 },
 };
 // Primeline Complete: a 4×5 board whose only one-line answer uses every tile. Every line of every length is checked,
 // with no cap on how many digits join into one number. (5×5 holds 1–4 billion lines, minutes per board; 4×5 holds a few million.)
@@ -106,6 +113,16 @@ function dipsAndFloors(toks) {
   return { dipped, floored };
 }
 
+// Easy to work out in your head: no number joined from more than maxJoin digits, and the running total stays
+// between -runMax and runMax at every step.
+function easySteps(toks, maxJoin, runMax) {
+  let acc = null, op = null, num = '', ok = true;
+  const step = () => { if (num.length > maxJoin) ok = false; const n = +num; acc = acc === null ? n : op === '+' ? acc + n : op === '−' ? acc - n : op === '×' ? acc * n : Math.floor(acc / n); if (Math.abs(acc) >= runMax) ok = false; };
+  for (const t of toks) { if (isOp(t)) { step(); op = t; num = ''; } else num += t; }
+  step();
+  return ok;
+}
+
 // Shape test for the answer: turns often enough and reaches across most of the board.
 function shapeOk(path, cols, P) {
   const xs = path.map((c) => c % cols), ys = path.map((c) => (c / cols) | 0);
@@ -126,25 +143,29 @@ export function generateBoard(seed, params = {}) {
   const digW = DIGITS.map((d) => ('2357'.includes(d) ? P.primeTile : 1));
   const lo = Math.pow(10, P.targetDigits - 1), hi = Math.pow(10, P.targetDigits);
   const maxJoin = P.targetDigits + 1;
+  const easyLen = Math.max(MIN_LINE - 1, Math.floor(L * P.easyFrac)); // lines this long or shorter are easy patterns
+  const runMax = Math.pow(10, P.runDigits || P.targetDigits);         // the answer's running total stays below this
   for (let attempt = 0; attempt < P.tries; attempt++) {
     // 1. fill the board, then spread the operators out
     const tiles = [];
     for (let i = 0; i < n; i++) tiles.push(rng() < P.opFrac ? pickOp(rng, tiles, mix) : pickW(rng, DIGITS, digW));
     if (declump(tiles, cols, rows, P, rng, nb) > 0) { P.onLog?.(`a${attempt} walls left after spreading, new fill`); continue; }
     const board = { cols, rows, tiles };
-    // 2. which values do shorter lines make, and how many lines of the answer's length make each value
-    const census = valueCensus(board, { maxLen: L, maxJoin, lo, hi, budget: P.budget });
+    // 2. which values do easy lines make, and how many longer lines (up to the answer's length) make each value
+    const census = valueCensus(board, { maxLen: L, easyLen, maxJoin, lo, hi, budget: P.budget });
     if (census.aborted) { P.onLog?.(`a${attempt} census over budget`); continue; }
-    const { short, full } = census;
-    let open = 0; for (let k = 0; k < full.length; k++) if (!short[k] && full[k] && full[k] <= P.maxSolutions) open++;
-    P.onLog?.(`a${attempt} ${census.paths.toLocaleString()} lines; ${open} target values only lines of ${L} tiles make`);
+    const { short, mid, full } = census;
+    const answers = (k) => full[k] + mid[k];
+    let open = 0; for (let k = 0; k < full.length; k++) if (!short[k] && full[k] && answers(k) <= P.maxSolutions) open++;
+    P.onLog?.(`a${attempt} ${census.paths.toLocaleString()} lines; ${open} target values no line of ${easyLen} tiles or fewer makes`);
     if (!open) continue;
     // 3. find winding lines of the answer's length that make one of those values
-    const accept = (v) => v >= lo && v < hi && !short[v - lo] && full[v - lo] && full[v - lo] <= P.maxSolutions && !String(v).includes('0');
+    const accept = (v) => v >= lo && v < hi && !short[v - lo] && full[v - lo] && answers(v - lo) <= P.maxSolutions && !String(v).includes('0');
     const shape = (p) => {
       if (!shapeOk(p, cols, P)) return false;
       const toks = p.map((c) => tiles[c]); const v = evaluate(toks).value;
       if (toks.filter((t) => !isOp(t)).join('').includes(String(v))) return false; // target in plain sight as a digit run
+      if (!easySteps(toks, P.maxJoinAns, runMax)) return false;
       if (P.needNegative || P.needFloor) { const f = dipsAndFloors(toks); if ((P.needNegative && !f.dipped) || (P.needFloor && !f.floored)) return false; }
       return true;
     };
@@ -162,14 +183,14 @@ export function generateBoard(seed, params = {}) {
       const s = String(l.value); let score = rng() * 0.5;
       if (isPrime(l.value)) score += P.primeTarget;
       for (let i = 0; i + 2 <= s.length; i += 2) if (isPrime(+s.slice(i, i + 2))) score += P.primePieces;
-      score -= (full[l.value - lo] - 1) * 0.5; // fewer same-length answers is better
+      score -= (answers(l.value - lo) - 1) * 0.5; // fewer answers is better
       return { ...l, score };
     }).sort((a, b) => b.score - a.score);
     for (const c of scored) {
       const route = multiLineRoute(board, c.value, { maxLen: 6, maxLines: Math.max(4, Math.ceil(P.targetDigits / 2) + 1), maxJoin: 3, budget: 3e7 });
       if (!route) { P.onLog?.(`a${attempt} make ${c.value}: no route of 2+ lines`); continue; }
-      const out = { cols, rows, tiles, target: c.value, solution: c.path, solutionTokens: c.path.map((i) => tiles[i]), solutions: full[c.value - lo], searchSpace: census.paths, multiLines: route.lines.length, attempt, minLen: L };
-      P.onLog?.(`a${attempt} picked make ${c.value} (${out.solutions} answer${out.solutions > 1 ? 's' : ''} of ${L} tiles, none shorter)`);
+      const out = { cols, rows, tiles, target: c.value, solution: c.path, solutionTokens: c.path.map((i) => tiles[i]), solutions: answers(c.value - lo), searchSpace: census.paths, multiLines: route.lines.length, attempt, minLen: L };
+      P.onLog?.(`a${attempt} picked make ${c.value} (${out.solutions} answer${out.solutions > 1 ? 's' : ''} up to ${L} tiles, none of ${easyLen} or fewer)`);
       return out;
     }
   }

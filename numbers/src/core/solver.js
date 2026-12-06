@@ -72,13 +72,15 @@ export function solve(board, target, { maxLen = 9, maxJoin = 3, limitSolutions =
 }
 
 // One pass over every legal line up to maxLen tiles. For each value v in [lo, hi):
-//   short[v - lo] = how many lines shorter than maxLen make v
+//   short[v - lo] = how many lines of easyLen tiles or fewer make v (the easy lines)
+//   mid[v - lo]   = how many lines longer than easyLen but shorter than maxLen make v
 //   full[v - lo]  = how many lines of exactly maxLen tiles make v
-// Both counts stop at 255. Used to pick a target that no shorter line can make.
-export function valueCensus(board, { maxLen, maxJoin = 3, lo, hi, budget = 4e9 }) {
+// All counts stop at 255. Used to pick a target that no easy line can make. With the default easyLen
+// (maxLen - 1), every shorter line counts as easy and mid stays empty.
+export function valueCensus(board, { maxLen, easyLen = maxLen - 1, maxJoin = 3, lo, hi, budget = 4e9 }) {
   const { n, code, dig, nbF, nbN } = compile(board);
   const used = new Uint8Array(n);
-  const short = new Uint8Array(hi - lo), full = new Uint8Array(hi - lo);
+  const short = new Uint8Array(hi - lo), mid = new Uint8Array(hi - lo), full = new Uint8Array(hi - lo);
   let nodes = 0, aborted = false, paths = 0;
   function dfs(i, depth, acc, op, num, nd) {
     if (++nodes > budget) { aborted = true; return; }
@@ -89,7 +91,11 @@ export function valueCensus(board, { maxLen, maxJoin = 3, lo, hi, budget = 4e9 }
     if (nNd > 0 && depth + 1 >= MIN_LINE) {
       paths++;
       const v = ap(nAcc, nOp, nNum);
-      if (v >= lo && v < hi) { const k = v - lo; if (depth + 1 < maxLen) { if (short[k] < 255) short[k]++; } else if (full[k] < 255) full[k]++; }
+      if (v >= lo && v < hi) {
+        const k = v - lo, len = depth + 1;
+        const a = len <= easyLen ? short : len < maxLen ? mid : full;
+        if (a[k] < 255) a[k]++;
+      }
     }
     if (depth + 1 >= maxLen) return;
     used[i] = 1;
@@ -104,7 +110,7 @@ export function valueCensus(board, { maxLen, maxJoin = 3, lo, hi, budget = 4e9 }
     used[i] = 0;
   }
   for (let i = 0; i < n && !aborted; i++) if (!code[i]) dfs(i, 0, 0, 0, 0, 0);
-  return { short, full, nodes, paths, aborted };
+  return { short, mid, full, nodes, paths, aborted };
 }
 
 // Lines of exactly len tiles whose value passes accept(v) and whose shape passes shape(path).

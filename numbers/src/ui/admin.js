@@ -1,12 +1,12 @@
 // Development-only dev panel (?admin=1). tools/build.mjs leaves it out of the submission build.
 // Every generator setting has a plain name, a slider with a number box, and an ⓘ button that explains it.
 import { NUM_DEFAULTS, NUM_TIERS, COMPLETE, answerLength, opCounts } from '../core/generator.js';
-import { formula } from '../core/evaluate.js';
+import { formula, MIN_LINE } from '../core/evaluate.js';
 import { hashStr } from '../core/rng.js';
 import { PALETTES, applyPalette } from './palette.js';
 import { view, playBoard, genBoard, toast } from './app.js';
 
-// Past Hard: same 6×7 board, a longer target and exactly one answer. (Bigger boards with answers a third of the board
+// Past Hard: a bigger 6×7 board, a longer target and exactly one answer. (Bigger boards with answers a third of the board
 // long hold too many lines to check: a 7×7 board would take hours.)
 export const EXTRA_TIERS = { brutal: { cols: 6, rows: 7, targetDigits: 7, maxSolutions: 1, primeTarget: 5 } };
 const PRESETS = { ...NUM_TIERS, ...EXTRA_TIERS, complete: { ...COMPLETE, complete: true } };
@@ -15,9 +15,12 @@ const PRESETS = { ...NUM_TIERS, ...EXTRA_TIERS, complete: { ...COMPLETE, complet
 const KNOBS = {
   cols: ['Columns', 'Board width in tiles.', 3, 8, 1],
   rows: ['Rows', 'Board height in tiles.', 3, 8, 1],
-  lenFrac: ['Answer length', 'How much of the board the one-line answer covers. 0.33 means a third of the tiles. No shorter line on the board makes the target.', 0.15, 0.6, 0.01],
+  lenFrac: ['Answer length', 'How much of the board the one-line answer covers. 0.33 means a third of the tiles. See “No easy pattern” for which shorter lines may also make the target.', 0.15, 0.6, 0.01],
   targetDigits: ['Target digits', 'How many digits the target has. More digits make it rarer for a short line to hit the target by accident, which is what lets a long answer be the only one. Each extra digit makes the search for a board slower.', 2, 8, 1],
-  maxSolutions: ['Answers allowed', 'The most one-line answers a board may have. All of them are at least the answer length; none is shorter.', 1, 10, 1],
+  maxSolutions: ['Answers allowed', 'The most one-line answers a board may have, of any length. A line short enough to count as an easy pattern is never one of them: it may not make the target at all.', 1, 10, 1],
+  easyFrac: ['No easy pattern', 'No line up to this share of the answer’s length may make the target. 0.5 with a 10-tile answer means no line of 5 tiles or fewer. Longer lines may make it, and count as answers.', 0.2, 1, 0.05],
+  maxJoinAns: ['Joined digits', 'The answer joins at most this many digits into one number. 2 means numbers up to 99, so it can be worked out in your head.', 1, 4, 1],
+  runDigits: ['Running total', 'The answer’s running total never has more digits than this. 0 means as many digits as the target.', 0, 8, 1],
   maxStraight: ['Straight run', 'Longest straight stretch the answer may have, in tiles. 3 means it must turn at least every third tile.', 2, 8, 1],
   minTurnFrac: ['Turniness', 'Share of the answer’s steps that must change direction. Higher makes a more winding answer.', 0, 0.9, 0.05],
   minSpan: ['Spread', 'The answer must reach across at least this share of the columns and of the rows. Stops it hugging one corner.', 0, 1, 0.05],
@@ -38,7 +41,8 @@ const KNOBS = {
   candidates: ['Answer candidates', 'Lines compared on each board before the best one is picked as the answer.', 1, 60, 1],
 };
 const GROUPS = {
-  'Board & answer': ['cols', 'rows', 'lenFrac', 'targetDigits', 'maxSolutions'],
+  'Board & answer': ['cols', 'rows', 'lenFrac', 'targetDigits', 'maxSolutions', 'easyFrac'],
+  'Easy to work out': ['maxJoinAns', 'runDigits'],
   'Answer shape': ['maxStraight', 'minTurnFrac', 'minSpan'],
   'Operators': ['opFrac', 'mixPlus', 'mixMinus', 'mixTimes', 'mixDiv'],
   'No walls': ['maxOpGroup', 'max2x2Ops', 'minDigitNb'],
@@ -127,9 +131,10 @@ export function mountAdmin(S) {
     if (!b) return 'No board met the bar. Try more target digits, a shorter answer, or more board attempts.';
     const toks = b.solutionTokens || b.solution.map((c) => b.tiles[c]);
     const oc = opCounts(b.tiles);
+    const P = { ...NUM_DEFAULTS, ...cfg.params }; const easyLen = Math.max(MIN_LINE - 1, Math.floor(toks.length * P.easyFrac));
     return [`target         ${b.target}`,
       b.complete ? `answer         uses all ${b.tiles.length} tiles; no other line of any length makes the target`
-        : `answer         ${toks.length} of ${b.tiles.length} tiles; ${b.solutions ?? '?'} one-line answer${b.solutions === 1 ? '' : 's'}, none shorter`,
+        : `answer         ${toks.length} of ${b.tiles.length} tiles; ${b.solutions ?? '?'} one-line answer${b.solutions === 1 ? '' : 's'}; no line of ${easyLen} tiles or fewer makes it`,
       `lines checked  ${b.searchSpace != null ? b.searchSpace.toLocaleString() : '—'}`,
       `fewest lines   ${b.multiLines ?? '?'} without the one-line answer`,
       `operators      + ${oc['+']}  − ${oc['−']}  × ${oc['×']}  ÷ ${oc['÷']}`,
@@ -142,7 +147,7 @@ export function mountAdmin(S) {
 
   async function gen() {
     const p = cfg.params; const len = p.complete ? p.cols * p.rows : answerLength(p);
-    busy = true; genB.disabled = true; out.textContent = `Generating ${cfg.preset} (${p.cols}×${p.rows}, ${p.complete ? 'answer through every tile' : `${len}-tile answer, ${p.targetDigits}-digit target`})…\nEasy takes under a second, Medium a few seconds, Hard about 1–2 minutes, Complete 5–30 s.`;
+    busy = true; genB.disabled = true; out.textContent = `Generating ${cfg.preset} (${p.cols}×${p.rows}, ${p.complete ? 'answer through every tile' : `${len}-tile answer, ${p.targetDigits}-digit target`})…\nEasy, Medium and Hard take about a second, Complete 5–30 s.`;
     const t0 = performance.now(); const tick = setInterval(() => { out.textContent = out.textContent.replace(/\n⏱.*$/, '') + `\n⏱ ${((performance.now() - t0) / 1000).toFixed(0)} s`; }, 1000);
     try { const b = await genBoard(hashStr(String(cfg.seed)), cfg.params); clearInterval(tick); if (!b || !b.tiles) { out.textContent = describe(null); return; } busy = false; playBoard(b, 'custom'); }
     catch (e) { clearInterval(tick); out.textContent = 'Generator error: ' + e.message; }
