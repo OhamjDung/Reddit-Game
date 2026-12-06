@@ -101,3 +101,5 @@ h1 { font: italic 400 clamp(46px, 12.5vw, 66px)/.95 var(--serif); letter-spacing
 .other { display: block; margin-top: 16px; font: italic 16px/1.35 var(--serif); color: var(--ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--line); }
 .other.hidden { display: none; }
 h1 i { font-size: .62em; display: block; letter-spacing: 0; }
+/* the working under a number changed by lines that start on a sign, e.g. "12 × 3" */
+.chip small { display: block; font: 600 10px/1 var(--sans); font-style: normal; opacity: .85; margin-top: 3px; letter-spacing: .02em; }

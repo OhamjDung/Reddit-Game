@@ -3,7 +3,7 @@
 import { dailyInfo, TIERS } from '../../../numbers/src/core/daily.js';
 import { DAILY_TABLE } from '../../../numbers/src/core/daily-table.js';
 import { generateBoard, NUM_TIERS } from '../../../numbers/src/core/generator.js';
-import { evaluate, canAppend, canCommit } from '../../../numbers/src/core/evaluate.js';
+import { canAppend, canCommit, chain } from '../../../numbers/src/core/evaluate.js';
 import { neighbours } from '../../../numbers/src/core/solver.js';
 
 // Flair comes from how many puzzles you have solved in one line.
@@ -44,13 +44,14 @@ export async function getDaily(redis, now = new Date()) {
 }
 
 // Re-plays the submitted lines on the board. Returns the line count if the lines are legal and spell the target,
-// otherwise throws with the reason. The player's own count is never trusted.
+// otherwise throws with the reason. The player's own count is never trusted. Lines after the first may start on a
+// sign; chain() (shared with the game) works out what they build.
 export function checkRun(board, lines) {
   const n = board.cols * board.rows;
   if (!Array.isArray(lines) || lines.length < 1 || lines.length > n) throw new Error('bad run');
   const nb = neighbours(board.cols, board.rows);
-  const used = new Set(); let built = '';
-  for (const line of lines) {
+  const used = new Set(); const all = [];
+  for (const [i, line] of lines.entries()) {
     if (!Array.isArray(line) || !line.length) throw new Error('bad run');
     const toks = [];
     for (let k = 0; k < line.length; k++) {
@@ -58,12 +59,14 @@ export function checkRun(board, lines) {
       if (!Number.isInteger(c) || c < 0 || c >= n) throw new Error('bad run');
       if (used.has(c)) throw new Error('a tile was used twice');
       if (k && !nb[line[k - 1]].includes(c)) throw new Error('a line jumped between tiles that do not touch');
-      if (!canAppend(toks, board.tiles[c])) throw new Error('a line broke the drag rules');
+      if (!canAppend(toks, board.tiles[c], i > 0)) throw new Error('a line broke the drag rules');
       used.add(c); toks.push(board.tiles[c]);
     }
     if (!canCommit(toks)) throw new Error('a line could not be committed');
-    built += String(evaluate(toks).value);
+    all.push(toks);
   }
+  const { built, error } = chain(all);
+  if (error) throw new Error('a line that starts on a sign could not be applied');
   if (built !== String(board.target)) throw new Error('those lines do not make the target');
   return lines.length;
 }

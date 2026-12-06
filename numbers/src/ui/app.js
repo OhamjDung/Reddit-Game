@@ -2,7 +2,7 @@
 // complete.html sets <html data-mode="complete">: one board a day whose only one-line answer uses every tile.
 import { api } from '../backend/api.js';
 import { dateForDay, TIERS } from '../core/daily.js';
-import { isOp, formula } from '../core/evaluate.js';
+import { isOp, formula, chain, apply } from '../core/evaluate.js';
 import { NUM_TIERS, COMPLETE } from '../core/generator.js';
 import { BoardView } from './board.js';
 import { paletteFor, applyPalette } from './palette.js';
@@ -20,11 +20,11 @@ const S = { daily: null, tier: null, board: null, won: false, practice: false, w
 export const state = S;
 
 const view = new BoardView($('board'), $('paths'), {
-  onPath: (toks, r) => showLive(toks, r),
+  onPath: (toks, r, base) => showLive(toks, r, base),
   onPointer: (pt, on) => moveLive(pt, on),
   onCommit: (line) => { sfx.commit(); renderBuilt(line); checkWin(); },
   onReopen: () => renderBuilt(),
-  onRefuse: (why) => { sfx.refuse(); hint({ opStart: 'Lines start on a number', used: 'That tile is already in a line', doubleOp: 'Two signs in a row don’t work', negative: 'A line can’t end below zero', short: 'Lines need at least 3 tiles', endsOnOp: 'End a line on a number' }[why]); },
+  onRefuse: (why) => { sfx.refuse(); hint({ opStart: 'The first line starts on a number', chainNegative: 'That takes the number below zero', divZero: 'You can’t divide by zero', big: 'That number is too big', used: 'That tile is already in a line', doubleOp: 'Two signs in a row don’t work', negative: 'A line can’t end below zero', short: 'Lines need at least 3 tiles', endsOnOp: 'End a line on a number' }[why]); },
 });
 export { view };
 
@@ -34,14 +34,23 @@ function show(id) { for (const s of ['start', 'play', 'result']) $(s).classList.
 let toastT; export function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 1800); }
 let hintT; function hint(msg) { if (!msg) return; const h = $('hint'); h.textContent = msg; h.classList.add('on'); clearTimeout(hintT); hintT = setTimeout(() => h.classList.remove('on'), 1600); }
 function inflate(b) { return b && { ...b, tiles: Array.isArray(b.tiles) ? b.tiles : [...b.tiles] }; }
-function builtString() { return view.lines.map((l) => String(l.value)).join(''); }
+// What the committed lines build (null while a line that starts on a sign has no number before it).
+function built() { return chain(view.lines.map((l) => l.tokens)); }
+function builtString() { return built().built; }
 
 // ---------- live value bubble near the finger
-function showLive(toks, r) {
+// A line that starts on a sign shows what it does to the number before it: "36 ×", then "× 4 +", then "× 5 → 180".
+function showLive(toks, r, base) {
   const el = $('live');
-  if (!toks.length || !r || r.value === null) { el.classList.remove('on'); return; }
-  el.textContent = r.pendingOp ? `${r.value} ${r.pendingOp}` : String(r.value);
-  el.classList.toggle('neg', r.value < 0);
+  if (!toks.length || !r || (r.value === null && !r.sign)) { el.classList.remove('on'); return; }
+  let text = r.pendingOp ? `${r.value} ${r.pendingOp}` : String(r.value), neg = r.value < 0;
+  if (r.sign) {
+    const v = r.value === null || r.pendingOp ? undefined : r.sign === '÷' && r.value === 0 ? null : apply(base, r.sign, r.value);
+    text = r.value === null ? `${base} ${r.sign}` : `${r.sign} ${text}${v === undefined ? '' : ` → ${v ?? '?'}`}`;
+    neg = r.value < 0 || v === null || v < 0;
+  }
+  el.textContent = text;
+  el.classList.toggle('neg', neg);
   el.classList.add('on');
   sfx.step();
 }
@@ -52,17 +61,24 @@ function moveLive(pt, on) {
   el.style.left = x + 'px'; el.style.top = y + 'px';
 }
 
-// ---------- chips (one per committed line)
+// ---------- chips (one per number written: a line, plus the lines after it that start on a sign)
 function renderBuilt(newLine) {
   const box = $('p-built'); box.innerHTML = '';
   if (!view.lines.length) { box.innerHTML = '<span class="empty">&nbsp;</span>'; }
-  view.lines.forEach((l, k) => {
-    const c = document.createElement('button'); c.className = 'chip' + (l === newLine ? ' enter' : '');
-    c.style.setProperty('--c', l.color); c.textContent = l.value; c.title = formula(l.tokens) + ' — tap to remove';
-    c.setAttribute('aria-label', `Line ${k + 1}: ${formula(l.tokens)} = ${l.value}. Tap to remove.`);
-    c.onclick = () => { if (S.won) return; view.removeLine(k); sfx.remove(); renderBuilt(); updateLines(); };
+  const ni = newLine ? view.lines.indexOf(newLine) : -1;
+  built().groups.forEach((g, k) => {
+    const first = view.lines[g.lines[0]], last = g.lines[g.lines.length - 1];
+    // the working, e.g. "12 × 3 + 5", when the number was changed by lines that start on a sign
+    const work = [first.sign ? '' : String(first.value), ...g.steps.map((st) => `${st.sign} ${st.value}`)].filter(Boolean).join(' ');
+    const c = document.createElement('button'); c.className = 'chip' + (g.error ? ' ghost' : '') + (g.lines.includes(ni) ? ' enter' : '');
+    c.style.setProperty('--c', first.color); c.textContent = g.error ? '?' : g.value;
+    if (g.steps.length) { const sm = document.createElement('small'); sm.textContent = work; c.appendChild(sm); }
+    const say = g.steps.length ? `${work} = ${g.error ? '?' : g.value}` : `${formula(first.tokens)} = ${g.value}`;
+    c.title = say + (g.steps.length ? ' — tap to take back the last line' : ' — tap to remove');
+    c.setAttribute('aria-label', `Number ${k + 1}: ${say}. Tap to take back ${g.steps.length ? 'the last line' : 'this line'}.`);
+    c.onclick = () => { if (S.won) return; view.removeLine(last); sfx.remove(); renderBuilt(); updateLines(); };
     box.appendChild(c);
-    if (l === newLine) flyIn(c, l);
+    if (g.lines.includes(ni)) flyIn(c, newLine);
   });
   updateLines();
 }
@@ -79,7 +95,9 @@ function flyIn(chip, line) {
 function updateLines() {
   const n = view.lines.length, t = String(S.board.target), b = builtString();
   let msg = n ? `${n} line${n > 1 ? 's' : ''}` : (S.practice ? 'Drag 1 → + → 7' : isComplete() ? 'One line can use every tile' : 'Draw a line through the tiles');
-  if (n && !t.startsWith(b)) msg += ' · tap a number to take it back';
+  if (n && b === null) msg += ' · a line that starts on a sign needs a number before it';
+  else if (n && !t.startsWith(b)) msg += ' · tap a number to take it back, or start a line on a sign';
+  else if (n === 1 && !S.won && !S.practice) msg += ' · start a line on a sign to work on this number';
   else if (n && !S.won && !S.practice) msg += ' · press a line’s end to keep drawing it';
   $('p-lines').textContent = msg;
 }
@@ -105,7 +123,13 @@ async function showResult(res) {
   $('r-big').textContent = perfect ? 'One line.' : `${n} lines`;
   $('r-sub').textContent = perfect ? (every ? 'Every tile in one line. It’s the only one there is.' : 'The cleanest solve there is.')
     : every ? 'One line through every tile makes it. Can you find it?' : res.isNewBest ? 'New best. A one-line solve exists — can you find it?' : 'A one-line solve exists. Can you find it?';
-  $('r-lines').innerHTML = view.lines.map((l) => `<span style="--c:${l.color}">${formula(l.tokens)} = <b>${l.value}</b></span>`).join('');
+  // a line that starts on a sign reads as a sum on the number before it: "12 × (4 + 1) = 60"
+  const { after } = built();
+  $('r-lines').innerHTML = view.lines.map((l, i) => {
+    const own = formula(l.sign ? l.tokens.slice(1) : l.tokens);
+    const text = l.sign ? `${after[i - 1]} ${l.sign} ${l.tokens.slice(1).some(isOp) ? `(${own})` : own}` : own;
+    return `<span style="--c:${l.color}">${text} = <b>${after[i]}</b></span>`;
+  }).join('');
   $('r-best').textContent = res.best ?? '—';
   $('r-rank').textContent = res.rank ? `#${res.rank}` : '—';
   $('r-tries').textContent = res.tries ?? '—';

@@ -41,11 +41,23 @@ await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [[board.tiles.f
 await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [board.solution, board.solution] }, now), 'reusing tiles is refused');
 await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [far] }, now), 'a line jumping between tiles that do not touch is refused');
 await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [[op]] }, now), 'a line made of a sign alone is refused');
-await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [board.solution.slice(0, -1)] }, now), 'a line ending on a sign is refused');
+await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [board.solution.slice(0, board.solution.findLastIndex((c) => isOp(board.tiles[c])) + 1)] }, now), 'a line ending on a sign is refused');
 await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [['x']] }, now), 'malformed tile numbers are refused');
 await throws(() => S.submitRun(R, 'mallory', day, tier, { lines: [] }, now), 'an empty run is refused');
 await throws(() => S.submitRun(R, 'alice', day - 5, tier, { lines: [board.solution] }, now), 'old puzzles are closed');
 ok((await R.zScore(`lb:${day}:${tier}`, 'mallory')) === undefined, 'refused runs never reach the leaderboard');
+
+// lines that start on a sign, on a small hand-made board:
+//   1 2 ×
+//   4 + 3
+//   5 6 7
+// "1 + 2" makes 3; "× 3 7" then multiplies it by 37 to make 111. "1 + 2" then "4 5 6" writes 3456.
+const tiny = (target) => ({ cols: 3, rows: 3, tiles: ['1', '2', '×', '4', '+', '3', '5', '6', '7'], target });
+ok(S.checkRun(tiny(111), [[0, 4, 1], [2, 5, 8]]) === 2, 'a line that starts on a sign works on the number the line before it made (3 × 37 = 111)');
+ok(S.checkRun(tiny(3456), [[0, 4, 1], [3, 6, 7]]) === 2, 'plain lines still write their numbers in a row (3, then 456)');
+await throws(() => S.checkRun(tiny(3111), [[0, 4, 1], [2, 5, 8]]), 'a sign line does not write new digits (3 then × 37 is 111, not 3111)');
+await throws(() => S.checkRun(tiny(111), [[2, 5, 8], [0, 4, 1]]), 'the first line cannot start on a sign');
+await throws(() => S.checkRun(tiny(111), [[0, 4, 1], [2, 5]]), 'a 2-tile sign line is refused (3-tile minimum)');
 
 // streaks, bests, flair, practice
 const yb = await S.getBoard(R, day - 1, tier);
