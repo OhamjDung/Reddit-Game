@@ -1,4 +1,5 @@
-// Precompute each day's boards (Hard takes about 1–2 minutes to generate, too slow for a phone or a server request).
+// Precompute each day's boards. Easy, Medium and Hard take about a second each; Complete takes up to half a minute,
+// too slow for a phone or a server request.
 // usage: node tools/build-daily.mjs <fromDay> <toDay> [--tiers easy,medium,hard,complete] [--fresh]
 //        node tools/build-daily.mjs --merge
 // Each run writes its own part file in tools/daily-parts/ (named by tiers and days), so several runs can build at once.
